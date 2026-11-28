@@ -9562,8 +9562,15 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         route(m.logits, lb.ids + t0 * K, lb.w + t0 * K, T, m.g->n_expert, cs);
                         if (!native_proj(m.gemm, wsg, m.mixed_h, m.sgate, T, v.name("ffn_gate_shexp.weight"), err)) return false;
                         if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err)) return false;
+                        // --lora on the shared expert: the same three projections the chunk-major path and the
+                        // decode/verify paths adapt.  A's input for gate/up is `m.mixed` (fp32 unrounded hidden),
+                        // not the fp16 image the GEMM reads; down uses `m.sh_h` (fp16 SwiGLU output).  No-ops
+                        // without an adapter, so this keeps the previous bit-exact path by default.
+                        strata::kernels::lora_apply(l, "ffn_gate_shexp", m.mixed, 0, T, m.sgate, 0, cs);
+                        strata::kernels::lora_apply(l, "ffn_up_shexp", m.mixed, 0, T, m.sup, 0, cs);
                         swiglu_pair(m.sgate, m.sup, m.sh_h, T, cs);
                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err)) return false;
+                        strata::kernels::lora_apply_f16(l, "ffn_down_shexp", m.sh_h, 0, T, m.shared, 0, cs);
                         if (wgi->kind != core::WeightKind::Bf16InF32) { err = "prefill: shared gate is not BF16"; return false; }
                         m.gemm.bf16(m.mixed_bf, (const uint16_t*) wgi->data, m.sg, T, 1, N);
                         if (m.mixed_bf_lo) m.gemm.bf16(m.mixed_bf_lo, (const uint16_t*) wgi->data, m.sg, T, 1, N, 0, 1.0f);

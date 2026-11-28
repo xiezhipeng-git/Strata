@@ -2530,9 +2530,15 @@ struct Engine {
         k_add_rms<<<T, kThreads, 0, st>>>(x, y, L.post_norm, h, N, m->eps);
     }
     /// The shared expert's gate + up + SwiGLU + q8_1 image (into q8) for T <= 4 rows in one launch (q36k::k_sh_gu), else false.
-    bool shared_gu(const Layer& L, int T) {
+    /// An adapter on any of the three shared-expert projections forces the unfused path: the fused kernel never
+    /// materialises the fp32 gate/up products or the fp32 SwiGLU output that LoRA needs (same rule as decode).
+    bool shared_gu(const Layer& L, size_t li, int T) {
         const int FS = (int) m->g.n_ff_shexp;
         const Mat &a = L.sh_gate, &b = L.sh_up;
+        if (strata::kernels::lora().covers((int64_t) li, "ffn_gate_shexp") ||
+            strata::kernels::lora().covers((int64_t) li, "ffn_up_shexp") ||
+            strata::kernels::lora().covers((int64_t) li, "ffn_down_shexp"))
+            return false;
         if (!fast_k || T < 1 || T > 4 || a.type != 8 || b.type != 8 || a.n_in != b.n_in || a.n_out != FS || b.n_out != FS ||
             a.n_in % 32 != 0 || a.n_in / 32 > 64 || a.n_in / 32 <= 32 || FS % 32 != 0 ||
             (K::native_q8_0_packed_eligible(a.n_in, a.n_out) && K::native_q8_0_packed_enabled()))
@@ -3015,18 +3021,37 @@ struct Engine {
         }
         // the shared expert, scaled by sigmoid(w . h)
         if (T > kGemmT) k_to_f16<<<grid1((int64_t) N * T), kThreads, 0, st>>>(h, x16, (int64_t) N * T);
+        const bool lo_ffn = strata::kernels::lora().covers((int64_t) li, "ffn_gate_shexp") ||
+                            strata::kernels::lora().covers((int64_t) li, "ffn_up_shexp") ||
+                            strata::kernels::lora().covers((int64_t) li, "ffn_down_shexp");
         if (T <= kGemmT) {
-            if (!shared_gu(L, T)) {
+            if (!shared_gu(L, li, T)) {
                 apply(L.sh_gate, xq, sg, T);
                 apply(L.sh_up, xq, su, T);
-                K::native_swiglu_quantize_q8_1(sg, su, q8, FS, T, st);   // SwiGLU and its q8_1 image in one launch
+                if (lo_ffn) {
+                    // same semantics as decode's shared_expert_multi: gate/up on the fp32 hidden state before
+                    // SwiGLU, down on the fp32 SwiGLU output.  The fused quantizer cannot be used here because
+                    // it consumes gate/up without materialising `shh`.
+                    strata::kernels::lora_apply((int64_t) li, "ffn_gate_shexp", h, 0, T, sg, 0, st);
+                    strata::kernels::lora_apply((int64_t) li, "ffn_up_shexp", h, 0, T, su, 0, st);
+                    k_swiglu<<<grid1((int64_t) T * FS), kThreads, 0, st>>>(sg, su, shh, (int64_t) T * FS);
+                    K::native_quantize_q8_1(shh, q8, FS, T, st);
+                } else {
+                    K::native_swiglu_quantize_q8_1(sg, su, q8, FS, T, st);   // SwiGLU and its q8_1 image in one launch
+                }
             }
             mmq(L.sh_down, q8, sy, T);
+            if (lo_ffn) strata::kernels::lora_apply((int64_t) li, "ffn_down_shexp", shh, 0, T, sy, 0, st);
         } else {
             apply(L.sh_gate, xq, sg, T);
             apply(L.sh_up, xq, su, T);
+            if (lo_ffn) {
+                strata::kernels::lora_apply((int64_t) li, "ffn_gate_shexp", h, 0, T, sg, 0, st);
+                strata::kernels::lora_apply((int64_t) li, "ffn_up_shexp", h, 0, T, su, 0, st);
+            }
             k_swiglu<<<grid1((int64_t) T * FS), kThreads, 0, st>>>(sg, su, shh, (int64_t) T * FS);
             mm(L.sh_down, shh, sy, T);
+            if (lo_ffn) strata::kernels::lora_apply((int64_t) li, "ffn_down_shexp", shh, 0, T, sy, 0, st);
         }
         if (!ext) f32mm(L.sh_gate_inp, h, sgate, N, 1, T);
         if (hy_rows) moe_hybrid_cpu(li, T);   // the CPU pool's experts (while the GPU runs the rest), merged
