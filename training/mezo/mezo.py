@@ -1000,7 +1000,9 @@ class EngineMezo:
             print("提示：rank 1 且只训 B 时 Δlogits 只有一个固定方向（上下文无关偏置），"
                   "适合移动单个 token 的偏好；但把 rank 提到 4 也修不好多 token 目标"
                   "—— 实测闸门全开后仍复读，且无关上下文偏置更强", flush=True)
-        if getattr(args, "select_first", 0):
+        if getattr(args, "select_first", 0) and getattr(args, "select_tokens", "excess") != "first":
+            # margin 的 --select-tokens first 有自己的语义（分歧区掩码，两侧前 K 位），
+            # 不走 excess 截断，不打印这条 ce 口径的提示（2026-11-29 冒烟时误导过）。
             print(f"提示：--select-first {args.select_first} 只把每条前 "
                   f"{args.select_first} 个 excess token 放进 loss，是开门/诊断工具，"
                   "不是学整句的方法：第 N+1 个 token 无梯度，自由生成会在此复读。"
