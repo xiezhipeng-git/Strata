@@ -90,20 +90,106 @@ def read_geometry(gguf_path: str) -> dict:
     return out
 
 
-_TARGETS_QSA = ("attn_q", "attn_k", "attn_v", "attn_output")
-_TARGETS_GDN = ("attn_qkv", "attn_gate", "ssm_out")
+# ---------------------------------------------------------------- LoRA 可训范围：唯一出处
+# 哪些权重能挂 LoRA **由引擎的 LoRA 模块决定，不由训练侧决定**。引擎加载器
+# （engine/src/kernels/lora_adapters.cpp `load_lora_adapters`）自己持有三张表 —— qsa_projs /
+# gdn_projs / shexp_projs，各带 (n_in, n_out) —— 不在表里的张量直接拒载，多份 adapter 的 rank 逐投影
+# 相加（「多个 LoRA 叠加」引擎已支持）。
+#
+# 2026-11-26 之前的状况：训练侧抄了三份互不一致的清单 —— 这里的挂点表（10 个，对）、
+# backward/lora_to_gguf.MAP（7 个，缺 3 个共享专家 ⇒ 反传训了的 FFN 导出时被丢）、
+# training/lora.DEFAULT_TARGETS（12 个，多 2 个引擎不认的 in_proj_a/b）。而所有历史 run 实际
+# 只训过输出投影（MeZO 还是末 2 层）。现在三处都从 ENGINE_HOOKS 派生；它与引擎是否一致由
+# tests/test_lora_scope.py（CPU）与 `lora_scope.py --engine`（对真引擎双向校验）守住。
+#
+# 值 = HF 模块树里的点号后缀（反传线 inject_lora / 导出 MAP 用），键 = GGUF 张量名里的投影名。
+ENGINE_HOOKS: dict[str, dict[str, str]] = {
+    "qsa": {                                    # 全注意力层（layer % interval == interval − 1）
+        "attn_q": "self_attn.q_proj",
+        "attn_k": "self_attn.k_proj",
+        "attn_v": "self_attn.v_proj",
+        "attn_output": "self_attn.o_proj",
+    },
+    "gdn": {                                    # 线性注意力层
+        "attn_qkv": "linear_attn.in_proj_qkv",
+        "attn_gate": "linear_attn.in_proj_z",
+        "ssm_out": "linear_attn.out_proj",
+    },
+    "shexp": {                                  # 共享专家：每一层都有（n_ff == 0 的稠密家族没有）
+        "ffn_gate_shexp": "shared_expert.gate_proj",
+        "ffn_up_shexp": "shared_expert.up_proj",
+        "ffn_down_shexp": "shared_expert.down_proj",
+    },
+}
+ATTN_HOOKS = tuple(ENGINE_HOOKS["qsa"]) + tuple(ENGINE_HOOKS["gdn"])       # 7 个
+FFN_HOOKS = tuple(ENGINE_HOOKS["shexp"])                                    # 3 个
+# 哪些挂点在**每一条**前向路径上都被 apply：注意力 7 个在 layer.cpp（单步解码）、verify.cpp
+# （投机窗口）、prefill.cpp 全读（5208–5270）与 lm_run（9391–9550）、q36_engine.cu（2729–2905）；
+# 共享专家 3 个在 shared_expert.cu（解码/verify）、prefill.cpp 全读（5690–5696）与 lm_run（9564–9571）、
+# q36_engine.cu（有 adapter 时绕过 k_sh_gu 走非融合路径）也都有调用点。
+# 2026-11-27 引擎补齐 lm_run 与 q36 两处并重编；SCORE 自检（B 随机化 logp 变化 2.49）与 GEN 对照
+# （合成 FFN adapter 20/20 条生成与基座不同）都过了，所以现在 10 个挂点全路径生效。
+HOOKS_APPLIED_EVERYWHERE = ATTN_HOOKS + FFN_HOOKS
+HOOKS_LOADER_ONLY: tuple[str, ...] = ()
+# HF 模型里可挂 LoRA、但引擎**不适配**的投影（训了也回灌不了引擎 ⇒ 引擎评的 ≠ torch 训的）。
+# 只允许显式点名（HF 侧纯 torch 评估时用），不进任何默认值。
+HF_ONLY_TARGETS = ("linear_attn.in_proj_a", "linear_attn.in_proj_b")
+
+HOOK_TO_HF: dict[str, str] = {h: hf for fam in ENGINE_HOOKS.values() for h, hf in fam.items()}
+HF_TO_HOOK: dict[str, str] = {hf: h for h, hf in HOOK_TO_HF.items()}
+# 反传线 `--targets` 的默认值：引擎能适配的全部 10 个，写成点号后缀 —— 叶子名 `q_proj` 会连
+# `self_attn.indexer.q_proj` 一起挂上，引擎没有它的 adapter 张量（见 training/lora.inject_lora）。
+ENGINE_TARGETS = tuple(HOOK_TO_HF[h] for h in ATTN_HOOKS + FFN_HOOKS)
 
 
-_TARGETS_SHEXP = ("ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp")
+def preset_hooks(projs: str) -> tuple[tuple[str, ...], bool]:
+    """`--zo-projs` 预设 → (要挂的投影名, 是否含 FFN)。out = 每层只挂输出投影（历史路径）。"""
+    if projs == "out":
+        return ("attn_output", "ssm_out"), False
+    if projs == "all":
+        return ATTN_HOOKS, False
+    if projs == "ffn":
+        return FFN_HOOKS, True
+    if projs == "all+ffn":
+        return ATTN_HOOKS + FFN_HOOKS, True
+    raise SystemExit(f"--zo-projs {projs!r} 不认识（out / all / ffn / all+ffn）")
+
+
+def scope_stats(layout: dict, rank: int, facs: str = "b") -> dict:
+    """一份 layout 的可训范围：模块数 / 层数 / 挂点种类 / 可训维数 d / 其中只在加载器认、并非每条
+    前向路径都 apply 的挂点。d 只训 B 时 = Σ r·n_out，A+B 时 = Σ r·(n_in+n_out)。
+    MeZO/反传的启动日志与 `lora_scope.py` 报的是同一组数 —— 「这条 run 能改多少权重」不许各算各的。"""
+    hooks = sorted({w for v in layout.values() for w in v})
+    d = 0
+    for projs in layout.values():
+        for n_in, n_out in projs.values():
+            d += rank * (n_out + (n_in if "a" in facs else 0))
+    return {"layers": len(layout), "modules": sum(len(v) for v in layout.values()), "hooks": hooks,
+            "d": d, "loader_only": sorted(set(hooks) & set(HOOKS_LOADER_ONLY))}
+
+
+def scope_line(layout: dict, rank: int, facs: str = "b") -> str:
+    s = scope_stats(layout, rank, facs)
+    msg = (f"lora-scope: {s['layers']} 层 × {len(s['hooks'])} 种投影 = {s['modules']} 个模块，"
+           f"rank {rank}，可训维数 d = {s['d']:,}（{'A+B' if 'a' in facs else '只训 B'}；"
+           f"单方向零阶估计的方向余弦 rms ≈ 1/√d = {max(s['d'], 1) ** -0.5:.2%}）")
+    if s["loader_only"]:
+        msg += (f"\n  注意：{', '.join(s['loader_only'])} 引擎加载器认，但 lm_run / q36 两条前向路径不 apply"
+                " ⇒ 走这两条路的生成看不到它们（common/lora.HOOKS_LOADER_ONLY）")
+    return msg
+
+
+_TARGETS_QSA = tuple(ENGINE_HOOKS["qsa"])
+_TARGETS_GDN = tuple(ENGINE_HOOKS["gdn"])
+_TARGETS_SHEXP = tuple(ENGINE_HOOKS["shexp"])
 
 
 def adapter_layout(g: dict, projs: str = "out") -> dict[int, dict[str, tuple[int, int]]]:
     """layer -> {投影名 -> (n_in, n_out)}。qsa 判定与引擎 is_qsa_layer 同一条公式（layer % interval == interval-1）。
 
-    `projs`："out"（默认，历史路径）= 每层只挂输出投影（ssm_out / attn_output）；
-    "all" = 对齐 InferZO 的全模块口径（QSA: attn_q/k/v/output，GDN: attn_qkv/gate/ssm_out）；
-    "ffn" = 每层 shared expert 的三件（gate/up/down，**专家 FFN 的入口**）；
-    "all+ffn" = 上面两者相加。
+    `projs`：预设名 → `preset_hooks`（挂点集合的唯一出处是 ENGINE_HOOKS，这里不另列清单）。
+    "out"（函数默认，历史路径 / 合成 GEOM）= 每层只挂输出投影（ssm_out / attn_output）；
+    "all" = 引擎适配的 7 个注意力投影；"ffn" = 每层 shared expert 的三件；"all+ffn" = 两者相加。
     形状来源：真实模型走 `read_geometry` 量出的 `layer_dims`；合成 GEOM（测试）只支持 "out"，
     其派生公式与历史逐字相同。"""
     L, N = g["block_count"], g["embedding_length"]
@@ -111,10 +197,7 @@ def adapter_layout(g: dict, projs: str = "out") -> dict[int, dict[str, tuple[int
     n_qsa_in = g["attention.head_count"] * g["attention.key_length"]
     n_gdn_in = g["ssm.inner_size"]
     layer_dims = g.get("layer_dims") or {}
-    attn = projs in ("out", "all", "all+ffn")
-    ffn = projs in ("ffn", "all+ffn")
-    if projs not in ("out", "all", "ffn", "all+ffn"):
-        raise SystemExit(f"--zo-projs {projs!r} 不认识（out / all / ffn / all+ffn）")
+    hooks, ffn = preset_hooks(projs)
     if ffn and not layer_dims:
         raise SystemExit("--zo-projs ffn 需要真实模型的 layer_dims（read_geometry 量出）；"
                          "合成 GEOM 没有 shared expert")
@@ -122,11 +205,8 @@ def adapter_layout(g: dict, projs: str = "out") -> dict[int, dict[str, tuple[int
     for l in range(L):
         qsa = l % interval == interval - 1
         fam = _TARGETS_QSA if qsa else _TARGETS_GDN
-        want: tuple[str, ...] = ()
-        if attn:
-            want += (fam[3] if qsa else fam[2],) if projs == "out" else fam
-        if ffn:
-            want += _TARGETS_SHEXP
+        # 这一层家族上存在的挂点（共享专家三件每层都有；out 预设里只有本族的输出投影在列）
+        want: tuple[str, ...] = tuple(h for h in hooks if h in fam or h in _TARGETS_SHEXP)
         if layer_dims:
             ds = layer_dims.get(l)
             if ds is None:
@@ -139,7 +219,7 @@ def adapter_layout(g: dict, projs: str = "out") -> dict[int, dict[str, tuple[int
             if projs != "out":
                 raise SystemExit("--zo-projs all 需要真实模型的 layer_dims（read_geometry 量出），"
                                  "合成 GEOM 只支持 out")
-            which = fam[3] if qsa else fam[2]
+            which = "attn_output" if qsa else "ssm_out"
             n_in = n_qsa_in if qsa else n_gdn_in
             out[l] = {which: (n_in, N)}
     return out

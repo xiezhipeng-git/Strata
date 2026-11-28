@@ -8,26 +8,27 @@ Qwen3.5-MoE 的线性注意力（`in_proj_qkv` / `in_proj_z` / `in_proj_a` / `in
 from __future__ import annotations
 
 import math
+import pathlib as _pathlib
+import sys as _sys
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
+# 可训范围的唯一出处在 common/lora.ENGINE_HOOKS（引擎 LoRA 模块适配的 10 个投影）。
+# 这份文件被 training/<sub>/ 下的入口直接 import，那里不一定把 training/ 放进了 sys.path。
+_TRAINING_DIR = str(_pathlib.Path(__file__).resolve().parent)
+if _TRAINING_DIR not in _sys.path:
+    _sys.path.insert(0, _TRAINING_DIR)
+from common.lora import ENGINE_TARGETS, HF_ONLY_TARGETS  # noqa: E402
 
-# 默认挂载点：10 层全注意力 + 30 层线性注意力的投影，加共享专家
-DEFAULT_TARGETS = (
-    "q_proj",
-    "k_proj",
-    "v_proj",
-    "o_proj",
-    "in_proj_qkv",
-    "in_proj_z",
-    "in_proj_a",
-    "in_proj_b",
-    "out_proj",
-    "gate_proj",
-    "up_proj",
-    "down_proj",
-)
+import torch  # noqa: E402
+import torch.nn as nn  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+
+# 默认挂载点 = 引擎 LoRA 模块能适配的全部 10 个投影（点号后缀形式）：
+# 注意力 7 个（QSA 层 q/k/v/o、GDN 层 in_proj_qkv / in_proj_z / out_proj）+ 共享专家 3 个。
+# 2026-11-26 之前这里是 12 个叶子名：多出 in_proj_a / in_proj_b（引擎不适配 ⇒ 导出时被丢，
+# 引擎评的 ≠ torch 训的），叶子名 q_proj 还会误挂 self_attn.indexer.q_proj（引擎同样不认）。
+# 那 2 个仍在 HF_ONLY_TARGETS 里，要训就显式写进 --targets（只适合纯 torch 评估）。
+DEFAULT_TARGETS = ENGINE_TARGETS
+ALL_KNOWN_TARGETS = DEFAULT_TARGETS + HF_ONLY_TARGETS
 
 
 class LoRALinear(nn.Module):

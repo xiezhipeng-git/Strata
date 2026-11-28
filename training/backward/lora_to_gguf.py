@@ -1,23 +1,32 @@
 """把训练产出的 LoRA state_dict 写成 llama.cpp 的 adapter GGUF，让引擎 `--lora` 能加载。
 
-写什么由 `MAP` 决定，它是**引擎实际能应用的全部七个投影**（`src/kernels/lora_adapters.cpp`
-的加载白名单，`src/core/verify.cpp` 的投机路径也按程序顺序逐个 apply）：
+写什么由 `MAP` 决定 —— 它**不再是一份手抄清单**，而是 `common/lora.ENGINE_HOOKS` 的反查表
+（引擎 LoRA 模块适配的 10 个投影；出处与校验见那里的注释）。HF 后缀 -> GGUF 张量名：
 
-    HF `...self_attn.o_proj`        -> GGUF `blk.<l>.attn_output.weight`
-    HF `...linear_attn.out_proj`    -> GGUF `blk.<l>.ssm_out.weight`
-    HF `...self_attn.q_proj`        -> GGUF `blk.<l>.attn_q.weight`
-    HF `...self_attn.k_proj`        -> GGUF `blk.<l>.attn_k.weight`
-    HF `...self_attn.v_proj`        -> GGUF `blk.<l>.attn_v.weight`
-    HF `...linear_attn.in_proj_qkv` -> GGUF `blk.<l>.attn_qkv.weight`
-    HF `...linear_attn.in_proj_z`   -> GGUF `blk.<l>.attn_gate.weight`
+    HF `...self_attn.o_proj`          -> GGUF `blk.<l>.attn_output.weight`
+    HF `...linear_attn.out_proj`      -> GGUF `blk.<l>.ssm_out.weight`
+    HF `...self_attn.q_proj`          -> GGUF `blk.<l>.attn_q.weight`
+    HF `...self_attn.k_proj`          -> GGUF `blk.<l>.attn_k.weight`
+    HF `...self_attn.v_proj`          -> GGUF `blk.<l>.attn_v.weight`
+    HF `...linear_attn.in_proj_qkv`   -> GGUF `blk.<l>.attn_qkv.weight`
+    HF `...linear_attn.in_proj_z`     -> GGUF `blk.<l>.attn_gate.weight`
+    HF `...mlp.shared_expert.gate_proj` -> GGUF `blk.<l>.ffn_gate_shexp.weight`
+    HF `...mlp.shared_expert.up_proj`   -> GGUF `blk.<l>.ffn_up_shexp.weight`
+    HF `...mlp.shared_expert.down_proj` -> GGUF `blk.<l>.ffn_down_shexp.weight`
+    （2026-11-26 之前这里只有前 7 个：反传训了的共享专家 LoRA 在导出时被静默丢掉。）
 
 两类投影的差别不是「多写几个」，而是**能学到什么**：`y + s·B(Ax)` 加在输出投影上只能改
 「这一层输出什么」（退化成词表偏置），只有输入投影才能改「读什么」。只挂输出投影时，
 模型无法学「注意到问法里的哪个字段」，只能挪偏置 —— 实测 48 挂点 0/15 对 156 挂点 5/15。
 
-其余键（共享专家、`mtp.*`）仍然**必须丢掉**：引擎的加载器把「不支持的 tensor」当错误，
-因为它宁可不加载，也不愿跑半个 adapter（跑半个得到的是既不像 base 也不像微调版的模型）。
-所以训练侧的 `--targets` 要落在这七个后缀之内，才谈得上回灌引擎。
+共享专家三个挂点曾只在加载器里被认、却不在 `lm_run`/q36 两条前向路径生效；2026-11-27 引擎
+已补齐这两处并重编（q36 有 adapter 时绕过 `k_sh_gu` 融合核走非融合路径）。SCORE 自检与 GEN
+对照均已通过，现在 10 个挂点在所有前向路径上都生效。
+
+其余键（路由专家、`mtp.*`、`in_proj_a/b`、indexer）仍然**必须丢掉**：引擎的加载器把「不支持
+的 tensor」当错误，因为它宁可不加载，也不愿跑半个 adapter（跑半个得到的是既不像 base 也不像
+微调版的模型）。被丢弃的模块原样记在返回值的 `skipped` 里 —— 那意味着引擎评的模型 ≠ torch
+训的模型，调用方要把它打出来。
 
 形状约定（GGUF 的 ne 是「每维元素数」，dim 0 变化最快）：
 
@@ -55,18 +64,12 @@ sys.path.insert(0, str(REPO / "tools"))
 from gguf_writer import GGUFWriter, _Tensor  # noqa: E402
 
 # module 后缀 -> llama.cpp 的 tensor 名（不含 blk.<l>. 前缀）
-# Both output projections and input projections: the verify path applies every one of these names in program
-# order (src/core/verify.cpp), so a whole-module adapter keeps speculative decoding.  An out-projection-only
-# adapter can only shift what a layer emits; `attn_qkv` / `attn_q` are what let it read a different input.
-MAP = {
-    "self_attn.o_proj": "attn_output",
-    "linear_attn.out_proj": "ssm_out",
-    "self_attn.q_proj": "attn_q",
-    "self_attn.k_proj": "attn_k",
-    "self_attn.v_proj": "attn_v",
-    "linear_attn.in_proj_qkv": "attn_qkv",
-    "linear_attn.in_proj_z": "attn_gate",
-}
+# 点号后缀形式是必要的：叶子名 `q_proj` 会连 `self_attn.indexer.q_proj` 一起映射到 attn_q、
+# `gate_proj` 分不清路由专家与共享专家。verify / prefill / lm_run / q36 各路径都按程序顺序 apply
+# 注意力的 7 个名字，整模块 adapter 因此保得住投机解码；输入投影才是「读不同输入」的来源。
+from common.lora import HOOK_TO_HF  # noqa: E402  （上面的 bootstrap 已把 training/ 放进 sys.path）
+
+MAP = {hf: hook for hook, hf in HOOK_TO_HF.items()}   # 从 common.lora.ENGINE_HOOKS 反查（唯一出处）
 
 
 def write_adapter(sd, out, *, alpha: float = 32.0, arch: str = "qwen4exp",
