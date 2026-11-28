@@ -48,18 +48,24 @@ class ChatRenderer:
     """
 
     def __init__(self, tok, *, system: str = "", reasoning_effort: str = "",
-                 chat_template: str = ""):
+                 chat_template: str = "", enable_thinking: bool | None = None):
         self.tok = tok
         self.system = system or ""
         self.effort = reasoning_effort or ""
         self.template = chat_template or ""
         self.enabled = bool(self.system or self.effort or self.template)
+        # 契约模式下思考开关的显式覆盖：None = 不传（模板留 `<think>`，= 通道 think_on）；
+        # False = 模板的空思考段分支（通道 think_off）。评测要在两条通道上都量同一个
+        # adapter（`common/evalgen.py`），而训练侧的 renderer 是按训练目标定的 —— 复制一份、
+        # 只改这一个字段，就得到另一条通道的 renderer，其余契约（system/effort/模板）逐字不变。
+        self.think = enable_thinking if self.enabled else False
 
     def prompt_ids(self, q: str) -> list:
         if not self.enabled:
             msgs, kw = prompt_spec(q, enable_thinking=False)
         else:
-            msgs, kw = prompt_spec(q, system=self.system, reasoning_effort=self.effort)
+            msgs, kw = prompt_spec(q, system=self.system, enable_thinking=self.think,
+                                   reasoning_effort=self.effort)
         kw = dict(kw, return_dict=False, tokenize=True)
         if self.template:
             kw["chat_template"] = self.template

@@ -99,6 +99,7 @@ def _default_probes() -> str:
 # 写错事实；2026-11-14 核对时两份曾经逐字相同，但只要还有两份就可能再次分叉）。
 from common.data import builtin_data, load_data  # noqa: F401  re-export：hf_ref.py 也从这里取
 from common import gate as cgate      # 能力门判据（两条线共用一份）
+from common import evalgen            # 统一评测口径（两条线共用一份：判分只看答案段、prompt 逐 id 对齐）
 from common.encode import join_prompt_answer   # prompt+answer 的拼法（两条线同一份）
 # 数学答案的取数规则只有 `bench/math_extract.py` 一份（math_probe / math_build_data 也用它）。
 # 这里只 import 纯 `re` 的函数，不带 torch，CI 的 CPU 档照样能 import 本模块。
@@ -376,9 +377,17 @@ def _torch_gen(body, head, tok, renderer, model=None):
             if gc_on:
                 model.gradient_checkpointing_enable(
                     gradient_checkpointing_kwargs={"use_reentrant": False})
+        # 判分只看答案段（`</think>` 之后）：与引擎后端 `EngineGen` 同一口径。引擎把思考段
+        # 单独放在 reasoning_content；torch 后端 decode 全部 token（**不丢特殊 token** ——
+        # `</think>` 正是切分点），再由 `split_think` 切开并顺手去掉 `<|im_end|>` 这类控制 token。
+        full = tok.decode(picked)
+        _think, _content = evalgen.split_think(full)
         return {"ids": picked,
-                "text": tok.decode(picked, skip_special_tokens=True).strip().replace(chr(10), " "),
-                "eos": eos, "secs": time.time() - t0}
+                "text": _content.strip().replace(chr(10), " "),
+                "reason": _think.strip().replace(chr(10), " "),
+                "raw": full.strip().replace(chr(10), " "),
+                "eos": eos, "finish": "stop" if eos else ("length" if picked else ""),
+                "secs": time.time() - t0}
 
     return gen
 
@@ -401,16 +410,22 @@ class EngineGen:
     """
 
     def __init__(self, base_url: str, model: str, tok, renderer=None, *,
-                 alpha: float = 32.0, arch: str = "qwen4exp"):
+                 alpha: float = 32.0, arch: str = "qwen4exp", prompt_check: str = "error"):
         self.base = base_url.rstrip("/")
         self.model = model
         self.tok = tok
         self.renderer = renderer
         self.alpha = alpha
         self.arch = arch
+        # prompt 逐 id 对齐时发现不一致怎么办：error（默认）= 报错退出；warn = 只打印。
+        # 「评的不是同一条 prompt」不许静默过去（2026-11-26 以前只警告一次）。
+        self.prompt_check = prompt_check
         self.adapter = _p.Path(tempfile.gettempdir()) / "strata_eval_adapter.gguf"
         self.swaps = 0
-        self.prompt_checked = False
+
+    def set_renderer(self, renderer) -> None:
+        """换通道（`--eval-channels both`）：同一个 adapter、同一个引擎，只换 prompt 渲染。"""
+        self.renderer = renderer
 
     def swap(self, params: dict, *, keep_zero_b: bool = False) -> dict:
         """把**当前**可训参数写进引擎。`params` 就是 `snapshot_trainable` 的形状。
@@ -430,41 +445,53 @@ class EngineGen:
         self.swaps += 1
         print(f"  [gen-engine] adapter swapped #{self.swaps}: {r['layers']} layer(s), "
               f"{r['mib']:.1f} MiB, digest {out.get('digest')}", flush=True)
+        if r.get("skipped"):
+            # 训练了、但引擎不适配的模块在导出时被丢掉 ⇒ 引擎评的模型 ≠ torch 训的模型。
+            # 这不是诊断信息，是结论的前提，所以每次换表都说。
+            names = sorted({".".join(s.split(" (")[0].split(".")[-2:]) for s in r["skipped"]})
+            print(f"  [gen-engine] 注意：{len(r['skipped'])} 个 LoRA 模块引擎不适配、未进入本次评测"
+                  f"（{', '.join(names[:6])}{'…' if len(names) > 6 else ''}）", flush=True)
         return {"layers": r["layers"], "mib": round(r["mib"], 2),
-                "digest": out.get("digest"), "path": str(self.adapter)}
+                "digest": out.get("digest"), "path": str(self.adapter),
+                "skipped": list(r.get("skipped") or [])}
 
     def __call__(self, prompt: str, max_new: int) -> dict:
-        msgs = [{"role": "user", "content": prompt}]
+        """→ `text` 是**答案段**（content），`reason` 是思考段，`raw` 是两者拼接。
+
+        判分只看 `text`（口径见 `common/evalgen.py`）。以前把 reasoning 拼进 `text` 一起判，
+        答案只出现在 think 里也算对 —— 同一个 adapter 在思考通道上因此虚高。
+        """
+        msgs, chat_kw = evalgen.http_chat_args(self.renderer, prompt)
         t0 = time.time()
         r = strata_client.chat(self.base, msgs, model=self.model, max_tokens=max_new,
-                               temperature=0.0, top_p=1.0)
+                               temperature=0.0, top_p=1.0, **chat_kw)
         secs = time.time() - t0
-        # 模板一致性只查一次：训练侧渲染的 prompt_ids 必须与引擎逐 id 相同，否则「引擎评估」
-        # 评的是另一条 prompt（而 CE 那边仍是训练侧渲染，两个数就不同源了）。
-        if not self.prompt_checked:
-            want = list((self.renderer or ChatRenderer(self.tok)).prompt_ids(prompt))
-            got = list(r["prompt_ids"])
-            self.prompt_checked = True
-            if got and want != got:
-                print(f"  [gen-engine] prompt 模板不一致：训练侧 {len(want)} ids / 引擎 {len(got)} ids"
-                      f"；前 8 个 {want[:8]} vs {got[:8]} —— 生成与 CE 不同源，先对齐模板", flush=True)
-        # 引擎把思考段单独放在 reasoning_content（content 只在 `<think>` 关掉后才有值）。
-        # torch 后端的 `_torch_gen` decode 的是**全部** token，评估侧必须同一口径 ——
-        # 只看 content 会让思考型退化（整段卡在 `<think>` 里复读）被读成「空回答」。
-        text = " ".join(x for x in (r["reasoning"], r["content"]) if x).strip()
-        return {"ids": list(r["token_ids"]), "text": text.replace(chr(10), " "),
-                "eos": r["finish_reason"] == "stop", "secs": secs}
+        # 引擎实际读的 prompt 必须与训练侧渲染逐 id 相同，否则「引擎评估」评的是另一条 prompt
+        # （CE 那边还是训练侧渲染，两个数就不同源了）。每次都查：模板参数改了、换了通道，
+        # 只查第一次的那种写法就漏了。
+        try:
+            evalgen.check_prompt_ids(self.renderer, self.tok, prompt, list(r["prompt_ids"]))
+        except SystemExit as e:
+            if self.prompt_check != "warn":
+                raise
+            print(f"  {e}", flush=True)
+        out = evalgen.http_result(r, prompt)
+        out["secs"] = secs
+        return out
 
 
 def _eval_only(args, tok, renderer) -> int:
     """只做生成判分：**不加载 4-bit 权重、不建图**，整个过程只有引擎在 GPU 上。
 
     为什么单开一条路：训练峰值 26.19 GiB（T=512 ckpt）+ 引擎常驻 8.5 GiB，48 GiB 卡上
-    同时起就顶到 45.8 GiB —— 实测机器会卡死。所以训练与评估在**时间上分开**：
+    同时起来就顶到 45.8 GiB —— 实测机器会卡死。所以训练与评估在**时间上分开**：
     训练存盘退出 → 起引擎 → 这里只换 adapter 并判分 → 停引擎。任何时刻只有一个 GPU 任务。
 
     不在这里做 CE：CE 要 4-bit 权重的 torch 前向，那正是要避开的 26 GiB。
     这里只回答一个 CE 答不了的问题 —— **生成对了几条**。
+
+    口径（`common/evalgen.py`，与零阶线同一份）：判分只看答案段；预算按题集 × 通道登记
+    （`--held-max-new` 可覆盖）；`--eval-channels both` 时两条通道都量。
     """
     if not args.gen_engine:
         raise SystemExit("--eval-only 需要 --gen-engine：这条路存在的理由就是不加载 4-bit 权重")
@@ -478,41 +505,61 @@ def _eval_only(args, tok, renderer) -> int:
         with strata_client._OPENER.open(
                 args.gen_engine.rstrip("/") + "/v1/models", timeout=30) as _r:
             emodel = json.loads(_r.read())["data"][0]["id"]
-    gen = EngineGen(args.gen_engine, emodel, tok, renderer, alpha=args.alpha)
+    gen = EngineGen(args.gen_engine, emodel, tok, renderer, alpha=args.alpha,
+                    prompt_check=args.gen_prompt_check)
 
     t_all = time.time()
     info = gen.swap(torch.load(args.init_adapter, map_location="cpu"), keep_zero_b=True)
     print(f"--eval-only: {os.path.basename(args.init_adapter)} → 引擎 {args.gen_engine} / {emodel}"
           f"（{info['layers']} 层，{info['mib']:.1f} MiB，digest {info['digest']}）", flush=True)
 
+    # 通道：训练 renderer 所在的那条 + （--eval-channels both）另一条。
+    train_ch = evalgen.hf_channel(renderer)
+    both = args.eval_channels == "both"
+    channels = list(evalgen.CHANNELS) if both else [train_ch]
+    channels = [c for c in channels if c == train_ch or renderer.enabled]
+    if both and not renderer.enabled:
+        print("eval-channels both：legacy 渲染没有思考通道，只量 think_off", flush=True)
+
+    held_out, held_channels = {}, {}
     if args.held_data:
         held = read_sft_rows(args.held_data, args.word)
         n_probe = min(args.held_gen or len(held), len(held))
         stride = max(1, len(held) // n_probe)
         picks = held[::stride][:n_probe]
-        hits, t_gen = 0, time.time()
-        max_new = args.held_max_new or 48
-        print(f"held 生成（{n_probe}/{len(held)} 条，均匀跨步；判分 = math_extract.answer_hit，"
-              f"上限 {max_new} token）:", flush=True)
-        rows = []
-        for p, t in picks:
-            r = gen(p, max_new)
-            hit = _answer_hit(r["text"], t, p, args.answer_strict)
-            hits += int(hit)
-            rows.append({"prompt": p, "gold": t, "hit": bool(hit), "text": r["text"],
-                         "eos": bool(r["eos"]), "secs": round(r["secs"], 3)})
-            print(f"  {'OK ' if hit else 'BAD'} {p[:48]!r} → {r['text'][:60]!r}  "
-                  f"gold {t!r}  eos={int(r['eos'])}  {r['secs']:.2f}s", flush=True)
-        dt = time.time() - t_gen
-        print(f"  held pass@1 {hits}/{n_probe}  生成 {dt:.1f} s "
-              f"（{dt / max(n_probe, 1):.2f} s/条；torch 后端同一批约 40 s/条）", flush=True)
-        held_out = {"n": n_probe, "hits": hits, "pass_rate": hits / max(n_probe, 1),
-                    "gen_secs": round(dt, 2), "max_new": max_new, "rows": rows}
-    else:
-        held_out = {}
+        for ch in channels:
+            gen.set_renderer(renderer if ch == train_ch else evalgen.hf_sibling(renderer, ch))
+            max_new = args.held_max_new or evalgen.lookup_budget(args.held_data, ch)
+            print(f"held 生成[{ch}]（{n_probe}/{len(held)} 条，均匀跨步；判分 = 只看答案段"
+                  f"（_eval_hard.judge），上限 {max_new} token）:", flush=True)
+            hits = clean = n_think = 0
+            t_gen = time.time()
+            rows = []
+            for p, t in picks:
+                r = gen(p, max_new)
+                s = evalgen.score(r["text"], t, r["finish"])
+                hits += int(s["hit"])
+                clean += int(s["clean"])
+                n_think += int(s["think_only"])
+                flag = "OK " if s["hit"] else ("思考" if s["think_only"] else "BAD")
+                rows.append({"prompt": p, "gold": t, "hit": bool(s["hit"]), "clean": bool(s["clean"]),
+                             "hit_any": bool(s["hit_any"]), "text": r["text"], "reason": r["reason"],
+                             "eos": bool(r["eos"]), "secs": round(r["secs"], 3)})
+                print(f"  {flag} {p[:48]!r} → {r['text'][:60]!r}  "
+                      f"gold {t!r}  eos={int(r['eos'])}  {r['secs']:.2f}s", flush=True)
+            dt = time.time() - t_gen
+            print(f"  held pass@1[{ch}] {hits}/{n_probe}  clean {clean}  think-only {n_think}"
+                  f"  生成 {dt:.1f} s（{dt / max(n_probe, 1):.2f} s/条）", flush=True)
+            rec = {"n": n_probe, "hits": hits, "pass_rate": hits / max(n_probe, 1), "clean": clean,
+                   "think_only": n_think, "channel": ch, "gen_secs": round(dt, 2),
+                   "max_new": max_new, "rows": rows}
+            held_channels[ch] = rec
+            if ch == train_ch:
+                held_out = rec          # 旧字段：训练通道那一份（pipeline.py 读它的 pass_rate）
+    gen.set_renderer(renderer)
 
     texts = cgate.sample_identity(IDENTITY_QS, 48, gen)
-    print("身份问答（引擎贪心解码）:", flush=True)
+    print("身份问答（引擎贪心解码，只显示答案段）:", flush=True)
     for q, a in zip(IDENTITY_QS, texts):
         print(f"  {q} → {a[:110]!r}", flush=True)
     total = time.time() - t_all
@@ -520,9 +567,15 @@ def _eval_only(args, tok, renderer) -> int:
     if args.eval_json:
         # 结构化出口：编排器（pipeline.py）要按 pass@1 选 ckpt，从 stdout 里 grep 出来的
         # 数不能跨运行比较，也经不起日志格式改动。写失败只警告 —— 评估结果已经打印过。
+        budgets = {ch: held_channels[ch]["max_new"] for ch in held_channels}
         rec = {"adapter": args.init_adapter, "engine": args.gen_engine, "model": emodel,
-               "swap": info, "held": held_out, "identity": texts,
-               "eval_secs": round(total, 2)}
+               "swap": info, "held": held_out, "held_channels": held_channels,
+               "train_channel": train_ch,
+               "protocol": evalgen.protocol(
+                   channels, budgets,
+                   [os.path.basename(args.held_data)] if args.held_data else [],
+                   system=renderer.system, effort=renderer.effort or None),
+               "identity": texts, "eval_secs": round(total, 2)}
         try:
             _p.Path(args.eval_json).parent.mkdir(parents=True, exist_ok=True)
             _p.Path(args.eval_json).write_text(
@@ -714,7 +767,9 @@ def main() -> int:
     ap.add_argument("--init-bound", type=float, default=0.02, help="unilora 库初始化幅度 U(-b, b)")
     ap.add_argument("--alpha", type=int, default=32)
     ap.add_argument("--targets", default=",".join(DEFAULT_TARGETS),
-                    help="逗号分隔的挂载点。只训引擎能加载的（o_proj,out_proj）时，产出的 adapter 才能回灌引擎")
+                    help="逗号分隔的挂载点（点号后缀）。默认 = 引擎 LoRA 模块能适配的全部 10 个投影"
+                         "（common/lora.ENGINE_HOOKS：注意力 7 + 共享专家 3），导出时一个都不丢；"
+                         "点名引擎不适配的（如 linear_attn.in_proj_a）会被导出丢弃 ⇒ 引擎评的 ≠ torch 训的")
     ap.add_argument("--ckpt", action="store_true", help="梯度检查点（默认关：seq 很短不需要）")
     ap.add_argument("--frozen-prefix", action="store_true",
                     help="前缀冻结反传（截断 BPTT，切分=题面边界）：**只训练模型生成段** ——"
@@ -758,7 +813,7 @@ def main() -> int:
     ap.add_argument("--dpo-nll-weight", type=float, default=0.0, metavar="L",
                     help="DPO + λ·NLL(chosen) 正则（Rafailov/Llama-3 标准）：纯 DPO 的 "
                          "sigmoid 在 margin 翻正后梯度自限（β_eff≈4.5 时 margin +1.6 即 "
-                         "0.07%），chosen 绝对 logp 推不到 argmax 翻口；λ·NCL 不过 "
+                         "0.07%%），chosen 绝对 logp 推不到 argmax 翻口；λ·NCL 不过 "
                          "sigmoid，饱和区仍满梯度。λ=0 纯 DPO；λ=1 时 NLL 部分恰为同几何 SFT")
     ap.add_argument("--seed", type=int, default=0,
                     help="数据洗牌种子。默认固定：跑 A/B 时若每次命中不同专家数，"
@@ -839,8 +894,16 @@ def main() -> int:
                          "CE 只说明「像不像」，学会没学会要看生成 —— 抽检是唯一能直接读出"
                          "「准确率」的项。按均匀跨步抽，不取前 N 条（前面的题往往太典型）")
     ap.add_argument("--held-max-new", type=int, default=0, metavar="N",
-                    help="held 生成的 token 上限（0=沿用 48）。数学题必须放大：CoT 动辄几百"
-                         "token，48 会截在推理中途，于是每条都判错、且错得与能力无关")
+                    help="held 生成的 token 上限（0=按题集×通道查 common/evalgen.SETS 的登记值，"
+                         "不在登记表里则 512/2048）。思考通道必须给足：预算不够时思考段还没写完"
+                         "就被截断，于是每条都判错、且错得与能力无关")
+    ap.add_argument("--eval-channels", choices=("train", "both"), default="train",
+                    help="--eval-only 量哪几条通道。train=训练 renderer 所在的那条（默认）；"
+                         "both=think_off 与 think_on 都量（契约渲染才有思考通道），结果按通道分开记。"
+                         "跨臂比较请用 training/eval_unified.py")
+    ap.add_argument("--gen-prompt-check", choices=("error", "warn"), default="error",
+                    help="引擎实际读到的 prompt_ids 与训练侧渲染不一致时：error=报错退出（默认），"
+                         "warn=只打印。不一致意味着「引擎评估」评的是另一条 prompt")
     ap.add_argument("--answer-strict", choices=("auto", "on", "off"), default="auto",
                     help="数字答案的判分严格度。auto=题面里出现 `Answer:`/`答案：` 就只认该标记，"
                          "否则允许回退到「最后一个整数」（默认）。长 CoT **必须**是标记命中的那种："
@@ -1835,14 +1898,17 @@ def main() -> int:
             hits = 0
             # `--held-max-new` 对数学题是必须的：48 token 会截在推理中途，于是每条都判错、
             # 而且错得与能力无关（模型不是答错，是还没答完）。
-            max_new = args.held_max_new or 48
-            print(f"held 生成抽检（{n_probe}/{len(held)} 条，均匀跨步；"
-                  f"判分 = math_extract.answer_hit，上限 {max_new} token）:", flush=True)
+            max_new = args.held_max_new or evalgen.lookup_budget(
+                args.held_data or "", evalgen.hf_channel(renderer))
+            print(f"held 生成抽检（{n_probe}/{len(held)} 条，均匀跨步；判分 = 只看答案段"
+                  f"（common/evalgen），上限 {max_new} token）:", flush=True)
             for p, t in picks:
                 r = gg(p, max_new)
-                hit = _answer_hit(r["text"], t, p, args.answer_strict)
+                s = evalgen.score(r["text"], t, r.get("finish", ""))
+                hit = s["hit"]
                 hits += int(hit)
-                print(f"  {'OK ' if hit else 'BAD'} {p[:52]!r} → {r['text'][:52]!r}  "
+                flag = "OK " if hit else ("思考" if s["think_only"] else "BAD")
+                print(f"  {flag} {p[:52]!r} → {r['text'][:52]!r}  "
                       f"gold {t!r}  eos={int(r['eos'])}", flush=True)
             print(f"  held pass@1 抽检 {hits}/{n_probe}  "
                   f"（这是「学到了没有」的直接读数，CE 降低不能代替它）", flush=True)

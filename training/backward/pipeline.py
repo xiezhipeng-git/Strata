@@ -412,8 +412,10 @@ def main() -> int:
 
         eval_json = str(_p.Path(ckpt + ".eval.json"))
         base = (f"http://127.0.0.1:{port}")
+        # 判分条数：没给 --held-gen 就是**全量**（2026-11-26 起；以前默认抽 5 条 —— 5 条的
+        # 粒度是 20%，按它选 ckpt 等于抽签）。预算与判分口径由 common/evalgen 统一。
         eval_cmd = [py, "-u", str(TRAIN), "--eval-only", "--init-adapter", ckpt,
-                    "--held-data", held, "--held-gen", held_gen or "5",
+                    "--held-data", held, "--held-gen", held_gen or "0",
                     "--gen-engine", base, "--eval-json", eval_json]
         # 渲染契约必须与训练逐字一致，否则引擎评估的是另一条 prompt（而训练侧 CE 仍是
         # 训练侧渲染，两个数不同源）。训练参数里给了就原样搬过来。

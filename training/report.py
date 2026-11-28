@@ -35,7 +35,7 @@ def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
     后者是 `swap()` 补齐未训层时的基准，换成只含被训层的 θ̄ 会让它 KeyError。
     """
     from common.encode import name_logprob
-    from _eval_hard import success_eval
+    from common import evalgen
 
     args, eng, tok, render = trainer.args, trainer.eng, trainer.tok, trainer.eval_render
     trainer.swap(theta if theta is not None else trainer.theta,
@@ -43,8 +43,9 @@ def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
     lp_now = name_logprob(eng, tok, render, args.probe, args.word)
     ce_now = trainer.answer_ce()
     text = ""
+    gen_budget = int(getattr(args, "probe_max_new", 0) or 0)   # 0 = 历史值 64
     if getattr(eng, "supports_gen", True):      # 在线 transport 没有按 ids 生成的端点
-        out_ids, _ = eng.gen(tok.encode(render(args.probe), parse_special=True), 64)
+        out_ids, _ = eng.gen(tok.encode(render(args.probe), parse_special=True), gen_budget or 64)
         text = tok.decode(out_ids) if hasattr(tok, "decode") else ""
     msg = f"  eval: logp({args.word!r}|probe) {trainer.lp0:.3f} -> {lp_now:.3f}"
     if ce_now is not None:
@@ -63,14 +64,43 @@ def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
     if succ_rows is None:
         return
 
+    # 通道：训练目标是哪条通道由 `--think-targets` 定（`eval_render` 就是它）。`--success-channels
+    # both` 再把另一条通道也量一遍 —— 训的是 off 通道而只在 on 通道翻口（或反过来）是两种
+    # 不同的结果，只量一条就看不见（口径见 `common/evalgen.py`）。
+    train_ch = evalgen.channel_of(render)
+    renders = {"think_off": getattr(trainer, "render_off", None) or render,
+               "think_on": getattr(trainer, "render", None) or render}
+    both = str(getattr(args, "success_channels", "train") or "train") == "both"
+    order = ([c for c in evalgen.CHANNELS if c != train_ch] + [train_ch]) if both else [train_ch]
+    for ch in order:
+        if ch != train_ch and renders[ch] is render:
+            continue          # 模板本身不留 <think>：两条通道是同一个渲染器，不重复量
+        _success_channel(trainer, eng, tok, renders[ch], ch, succ_rows, args, t_train0, step, rnd,
+                         train_ch)
+
+
+def _success_channel(trainer, eng, tok, render, ch, succ_rows, args, t_train0, step, rnd, train_ch):
+    """一条通道上的 success 读数。训练通道那一行保持历史格式（`  success:`）并照旧发
+    `tag="success"` 事件；    另一条通道前缀带通道名、`tag="success_<通道>"`，不混进旧曲线。"""
+    from _eval_hard import success_eval
+
+    is_train = ch == train_ch
     ok, total, detail = success_eval(eng, tok, render, succ_rows, args.success_max_new,
-                                     slots=getattr(trainer, "graded_slots", None),
+                                     slots=getattr(trainer, "graded_slots", None) if is_train else None,
                                      max_context=int(getattr(args, "max_context", 0) or 0))
-    line = f"  success: {ok}/{total} ({100.0 * ok / max(total, 1):.0f}%)"
+    line = f"  success: {ok}/{total} ({100.0 * ok / max(total, 1):.0f}%)" if is_train \
+        else f"  success[{ch}]: {ok}/{total} ({100.0 * ok / max(total, 1):.0f}%)"
     # clean = 内容对 **且** 干净收尾：复读垃圾只满足前者（2026-11-16 用户抓出的判据漏洞）。
     n_clean = detail.get("ok_clean")
     if n_clean is not None:
         line += f"  clean {n_clean}/{total}"
+    # 判分只看答案段：目标只在 think 里出现的单列出来 —— 那是「想过没说」，不是答对
+    n_think = detail.get("think_only") or 0
+    if n_think:
+        line += f"  think-only {n_think}"
+    n_stale = detail.get("stale_author") or 0
+    if n_stale:
+        line += f"  stale {n_stale}"
     # 收尾原因：`stop` = 模型自己写了回合结束，`length` = 撞满预算硬停。撞满就是自环复读的
     # 直接签名（训练目标里没有 eos 时 100% 是 length），而只看 ok/total 完全分不出来。
     fin = detail.get("finish")
@@ -80,12 +110,14 @@ def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
         rest = {k: v for k, v in fin.items() if k != "stop"}
         if rest:
             line += " (" + " ".join(f"{k or '?'} {v}" for k, v in sorted(rest.items())) + ")"
-    g = detail.get("graded_summary")
-    if g:
-        line += (f"  graded: progress {g['progress']:.3f}  "
-                 f"core {g['core_hits']}/{g['n']}  aux {g['aux_hits']}/{g['aux_total']}")
-        if g["think_only"]:
-            line += f"  (think-only {g['think_only']})"
+    if is_train:
+        g = detail.get("graded_summary")
+        if g:
+            line += (f"  graded: progress {g['progress']:.3f}  "
+                     f"core {g['core_hits']}/{g['n']}  aux {g['aux_hits']}/{g['aux_total']}")
+            if g["think_only"]:
+                line += f"  (think-only {g['think_only']})"
     print(f"{line}  [t+{time.time() - t_train0:.0f} s]", flush=True)
-    trainer.sink.eval(round=rnd, step=step, tag="success", ok=ok, total=total,
+    trainer.sink.eval(round=rnd, step=step, tag="success" if is_train else f"success_{ch}",
+                      ok=ok, total=total, clean=n_clean, think_only=n_think,
                       wall_s=detail.get("wall_s"), rows=detail.get("rows"))
