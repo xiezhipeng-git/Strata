@@ -1690,10 +1690,25 @@ class MarginMezo(DpoMezo):
     分叉，压制的概率只会流向已被 CE 强抬的 chosen 延续。
 
     数据格式与 DPO 相同（prompt/chosen/rejected），`--select-tokens` 必须传
-    `all` 或 `off`（excess 掩码语义与本目标冲突）。margin_stats 沿用 DpoMezo
-    的 Δ−Δ 口径：θ₀ 常数在零阶差分里消掉，仅作训练侧监控，判据仍是统一考场。
+    `all` 或 `off` —— excess（**恰好是默认值**）会被 load_items 运行时拦截：
+    继承的 theta0_cache 会算 c_sel/r_sel 掩码供 margin_stats 监控用，而本目标
+    的 loss_at 走 _seg 整段，两条口径静默错位（2026-11-29 审查发现）。
+    margin_stats 沿用 DpoMezo 的 Δ−Δ 口径：θ₀ 常数在零阶差分里消掉，
+    仅作训练侧监控，判据仍是统一考场。
     """
     objective = "margin"
+
+    def load_items(self) -> list[dict]:
+        # fail-fast 在 init 期（早于任何 SCORE）：excess 掩码只压「起点惊讶」的位置，
+        # 而自采对手串上几乎选不出 token —— 那正是 #16 判负的根因；margin 的语义就是
+        # 固定对手串 + 整段压。all/off 下继承的 theta0_cache 不产掩码，loss 与监控同口径。
+        sel = getattr(self.args, "select_tokens", "excess")
+        if sel == "excess":
+            raise SystemExit(
+                "--objective margin 与 --select-tokens excess 互斥：excess 只压自采串上"
+                "选不出 token 的高惊讶位（#16 判负根因），且掩码口径与 margin 的整段 loss"
+                "错位。传 --select-tokens all（整段压制，margin RL 的定型配方）或 off")
+        return super().load_items()
 
     def loss_at(self, th: dict, batch: list[dict]) -> float:
         self.swap(th, self.plus_path)
@@ -2013,6 +2028,14 @@ class GrpoMezo(EngineMezo):
         return max(1, len(self.items) // max(1, self.args.group_size))
 
     def theta0_cache(self) -> None:
+        # 尾部余数会**静默出局**：batch_at 按 //k 整组切、按 % 组轮转，
+        # len(items) % k != 0 时末尾那几条不属于任何组，永远不进 loss ——
+        # 没有这行告警的话，数据条数记错只会表现为「训练没效果」（2026-11-29 审查）。
+        _k = max(1, int(getattr(self.args, "group_size", 4) or 4))
+        if len(self.items) % _k:
+            print(f"  WARN: 轨迹 {len(self.items)} 条不是 --group-size {_k} 的整数倍："
+                  f"末尾 {len(self.items) % _k} 条不属于任何组、永不参与训练。"
+                  "补齐/删掉尾部轨迹，或调 --group-size", flush=True)
         # old = ratio 的分母 = 采样时的策略。轨迹必须是 θ₀ 策略采的（通常是基座），
         # 否则重要性修的是错的量。θ₀ = 训练起点的 adapter 状态（--resume 时是已训 θ）。
         #
@@ -2474,7 +2497,11 @@ def main() -> int:
     ap.add_argument("--zo-diag-ref", type=int, default=0, metavar="K",
                     help="每 --zo-diag-ref-every 步用 K 个独立方向重估一个参考 ĝ，"
                          "报告 cos(本步 ĝ, 参考 ĝ)。cos(prev)≈0 在两点估计下是预期值，"
-                         "判有无真信号必须看这个投影；每做一次多花 K×2 次前向，默认关")
+                         "判有无真信号必须看这个投影；每做一次多花 K×2 次前向，默认关。"
+                         "注意分辨力边界：单方向估计与真梯度的投影期望 ≈1/√d，d ≳ 1e6 时"
+                         "无论信号强弱读数都 ≈0.001 以下（2026-11-27 实测：d=7.6M 恒 0.0003，"
+                         "ε 扫到 0.2 也不变）——这个仪表只在 d ≤ 1e5 量级或单测里有分辨力，"
+                         "全范围 run 别用它判信号有无")
     ap.add_argument("--zo-diag-ref-every", type=int, default=50, metavar="N",
                     help="参考 ĝ 的诊断间隔（默认 50 步；只在 --zo-diag-ref>0 时生效）")
     ap.add_argument("--batch-rows", type=int, default=1,

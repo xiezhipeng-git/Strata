@@ -220,6 +220,7 @@ def eval_rows(rows: list[dict], max_new: int, gen, *, slots=None, ref_texts=None
 
     t0 = time.time()
     detail: list[dict] = []
+    graded_recs: list[dict] = []   # 与 detail 对齐（slots 时逐条一份），summary 复用、不算第二遍
     ok = ok_clean = ok_any = think_only = stale = degen = 0
     refs = ref_texts or {}
     finishes: dict[str, int] = {}
@@ -244,7 +245,10 @@ def eval_rows(rows: list[dict], max_new: int, gen, *, slots=None, ref_texts=None
                "ok": s["hit"], "hit_any": s["hit_any"], "clean": s["clean"], "finish": fin,
                "degenerate": s["degenerate"]}
         if slots:
+            # 用**全文**打 graded（2026-11-29 修正：summary 曾另算一遍且喂的是
+            # text[:200] 截断 —— 长答案的 progress 会比逐行读数少槽位，两处口径不一）。
             rec = score_text(text, slots, ref_text=refs.get(r["prompt"], ""))
+            graded_recs.append(rec)
             row["graded"] = {k: rec[k] for k in
                              ("progress", "core_ok", "aux_ok", "diverged_at",
                               "in_think_only", "answer_chars")}
@@ -254,8 +258,7 @@ def eval_rows(rows: list[dict], max_new: int, gen, *, slots=None, ref_texts=None
     if finish_of is not None:
         out["finish"] = finishes
     if slots:
-        recs = [score_text(d["got"], slots, ref_text=refs.get(d["prompt"], "")) for d in detail]
-        out["graded_summary"] = summarize(recs)
+        out["graded_summary"] = summarize(graded_recs)
     return ok, len(rows), out
 
 
