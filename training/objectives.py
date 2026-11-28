@@ -152,6 +152,29 @@ def dpo_mixed_loss(margin, beta, chosen_logp_mean, nll_weight: float):
     return loss
 
 
+def margin_rl_loss(pol_c_mean, pol_r_mean, nll_weight: float = 0.0):
+    """线性稠密 margin（零阶 RL）：loss = −(1+λ)·pol_c_mean + pol_r_mean。
+
+    与 `dpo_mixed_loss` 的两个差别，都来自 2026-11-27 零阶 DPO 判负的实测：
+
+    1. **不走 sigmoid**。`dpo_loss` 的 σ 自限在 β·margin ~4 后梯度只剩 0.07%；
+       零阶差分下 f(θ+εz)−f(θ−εz) 会把任何 θ₀ 常数项消掉，margin 直接进线性区
+       就是「抬 chosen 每 token logp + 压 rejected 每 token logp」的纯 RL 目标。
+    2. **rejected 不做 excess 选择、不做 ref/KL**。excess（CE>1.0 筛选）在模型
+       自采的对手串上几乎选不出 token（模型对自己的话不惊讶），压零星几个高
+       惊讶位反而把概率赶到替代延续上（实测对手串 logp 不降反升 +1.78）。
+       修正形态：**固定对手串 + 整段全 token 压制**——对手串与 chosen 共享
+       开头前缀、从身份 token 分叉，压整段的概率只会流向已被 CE 强抬的
+       chosen 延续。
+
+    λ = `nll_weight` 时 chosen 侧锚权重为 1+λ：压制对手串时保住 chosen 的语言
+    质量与共享事实 token（如基座品牌名在两侧都出现）。λ=0 退化为纯对比。
+
+    两侧均为每 token 平均 logp（带梯度路径的标量）；numpy/torch 双路径同源。
+    """
+    return -(1.0 + nll_weight) * pol_c_mean + pol_r_mean
+
+
 def dpo_beta_effective(beta: float, c_ntok: int = 0, r_ntok: int = 0) -> float:
     """把 β 从「序列级 logp」口径换算到 `dpo_margin` 的「每 token 优势」口径。
 

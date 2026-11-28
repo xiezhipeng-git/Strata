@@ -206,6 +206,12 @@ class Mezo:
         self._seg: list[tuple] | None = None     # (l, which, 因子名) 展平顺序缓存
         self._d: int | None = None               # 采样维数（只算被采样的因子）
         self._shape_cache: dict = {}             # f"{l}|{which}|{a/b}" -> ndarray（形状模板）
+        # 信号诊断（只读旁路，不进优化、不改 RNG 流）：`step()` 每步覆盖。
+        # cos_prev 是「本步 ĝ 与上一步 ĝ 的夹角余弦」——随机游走时期望 ≈0，
+        # 它比 pj 的正负更能说明「有没有稳定信号」。_prev_g 存上一步的**单位** ĝ，
+        # 内存 = d×4 B（156 模块约 23 MB），与一次 adapter 写盘同量级。
+        self.diag: dict = {}
+        self._prev_g: np.ndarray | None = None
 
     # ---- 状态 ---------------------------------------------------------------
     def zeros(self, theta: dict) -> dict:
@@ -337,6 +343,91 @@ class Mezo:
         z_raw = z_raw * (np.sqrt(d) / nrm)       # 范数钉在 √d：ε/lr 语义与均匀模式一致
         return self._unflatten(z_raw)
 
+    def _fill_diag(self, theta_lo: dict, acc: dict, vel: dict, pj_vals: list[float],
+                   lr: float, scale: float, step_pre: float, mov_pre: float) -> None:
+        """填充一次只读诊断快照。`acc` 是 dirs 个方向的 pj·z 之和。
+
+        这里只做已经算出来的量的归约（一次 d 维拼接 + 范数），**不采随机数、不改 θ/vel**。
+        因此 `tests/test_zo_optim.py::TestBitwiseParityWithOldImpl` 的逐位一致性不受影响。
+        """
+        seg = self._segments(theta_lo)
+        if self._d is None:
+            self._d = sum(self._shape_cache[f"{l}|{w}|{f}"].size for l, w, f in seg)
+        g = {l: {w: (pa / self.dirs, pb / self.dirs)
+                 for w, (pa, pb) in acc[l].items()} for l in self.layers}
+        g_flat = np.asarray(self._flatten(g), dtype=np.float32)
+        self._g_flat = g_flat                # 供可选的参考梯度投影诊断读取（不入 JSON）
+        g_norm = float(np.linalg.norm(g_flat))
+        unit = (g_flat / g_norm).astype(np.float32) if g_norm > 0 else None
+        cos_prev = (float(np.dot(unit, self._prev_g)) if unit is not None
+                    and self._prev_g is not None and self._prev_g.shape == unit.shape else None)
+        if unit is not None:
+            self._prev_g = unit
+        v_flat = np.asarray(self._flatten(vel), dtype=np.float32)
+        v_norm = float(np.linalg.norm(v_flat))
+        cos_mom = (float(np.dot(unit, v_flat) / v_norm)
+                   if unit is not None and v_norm > 0 else None)
+        pj = np.asarray(pj_vals, dtype=np.float64)
+        by_g: dict[str, float] = {}
+        by_step: dict[str, float] = {}
+        for l in self.layers:
+            for which in theta_lo[l]:
+                pa, pb = acc[l][which]
+                va, vb = vel[l][which]
+                by_g[which] = by_g.get(which, 0.0) + (float(np.sum(pa * pa)) + float(np.sum(pb * pb))) / (self.dirs ** 2)
+                by_step[which] = by_step.get(which, 0.0) + float(np.sum(va * va)) + float(np.sum(vb * vb))
+        self.diag = {
+            "d": int(self._d),
+            "pj_mean": float(pj.mean()) if pj.size else None,
+            "pj_sd": float(pj.std()) if pj.size > 1 else None,
+            "pj_snr": float(pj.mean() / pj.std()) if pj.size > 1 and pj.std() > 0 else None,
+            "g_norm": g_norm,
+            "cos_prev": cos_prev,
+            "cos_mom": cos_mom,
+            "step_pre": float(step_pre),
+            "step_norm": float(scale * step_pre),
+            "scale": float(scale),
+            "mov_pre": float(mov_pre),
+            "g_by_hook": {k: v ** 0.5 for k, v in by_g.items()},
+            "step_by_hook": {k: (scale * lr * v ** 0.5) for k, v in by_step.items()},
+        }
+
+    def reference_cos(self, theta: dict, loss_fn, rng, k: int) -> float | None:
+        """用 k 个**独立**方向在 theta 处重估 ĝ_ref，report cos(本步 ĝ, ĝ_ref)。
+
+        为什么需要它：`cos(ĝ_t, ĝ_{t-1})` 即使真梯度存在也接近 0 —— 两点估计每次都
+        乘一个 N(0,I) 随机方向，两次独立估计的内积期望只有 ‖∇‖²，分母却有 d。
+        只有与「k 方向平均」的参考方向比，才能把估计噪声从真信号里分出来。
+        这是一次性诊断（离线的 k×2 次前向），不参与优化、不吃训练 rng。
+        """
+        k = max(2, int(k))
+        th = {l: dict(theta[l]) for l in self.layers}
+        self._segments(th)
+        acc = {l: {w: (np.zeros_like(a), np.zeros_like(b))
+                   for w, (a, b) in th[l].items()} for l in self.layers}
+        for _ in range(k):
+            z = self.sample(th, rng)
+            tp = {l: {w: (th[l][w][0] + self.eps * z[l][w][0],
+                          th[l][w][1] + self.eps * z[l][w][1]) for w in th[l]}
+                  for l in self.layers}
+            tm = {l: {w: (th[l][w][0] - self.eps * z[l][w][0],
+                          th[l][w][1] - self.eps * z[l][w][1]) for w in th[l]}
+                  for l in self.layers}
+            pj = (loss_fn(tp) - loss_fn(tm)) / (2 * self.eps)
+            if not np.isfinite(pj):
+                continue
+            for l in self.layers:
+                for w, (za, zb) in z[l].items():
+                    pa, pb = acc[l][w]
+                    acc[l][w] = (pa + pj * za, pb + pj * zb)
+        g = {l: {w: (pa / k, pb / k) for w, (pa, pb) in acc[l].items()} for l in self.layers}
+        ref = np.asarray(self._flatten(g), dtype=np.float32)
+        nr = float(np.linalg.norm(ref))
+        n0 = float(np.linalg.norm(getattr(self, "_g_flat", np.zeros(0, dtype=np.float32))))
+        if nr <= 0 or n0 <= 0 or ref.shape != self._g_flat.shape:
+            return None
+        return float(np.dot(self._g_flat / n0, ref / nr))
+
     def step(self, theta: dict, vel: dict, lr: float, loss_fn, rng,
              step_max: float | None = None):
         """跑一步，原地改 theta/vel，返回 (pj_vals, ‖θ‖, rel, loss_mid, ‖θ_能动‖)。
@@ -426,6 +517,7 @@ class Mezo:
         self.clamped = sm > 0 and step_pre > sm
         self.step_pre = step_pre
         self.scale = scale
+        self._fill_diag(theta_lo, acc, vel, pj_vals, lr, scale, step_pre, mov_pre)
 
         for l in self.layers:
             for which, (a, b) in theta_lo[l].items():

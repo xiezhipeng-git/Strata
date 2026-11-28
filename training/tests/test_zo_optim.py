@@ -434,5 +434,70 @@ class TestThetaEma(unittest.TestCase):
                 theta_ema_update(avg, theta, list(LAYOUT), beta)
 
 
+class TestSignalDiagnostics(unittest.TestCase):
+    """零阶信号仪表：只读旁路，不许改数值、不许吃随机数。"""
+
+    def test_diag_shape_and_cos_prev(self):
+        th = make_theta(b_scale=1.0)
+        vel = vel_new_template(th)
+        opt = Mezo(LAYOUT, list(LAYOUT), eps=1e-3, dirs=1, momentum=0.9, facs=("b",))
+        rng = np.random.default_rng(7)
+        loss = LinearLoss()
+        opt.step(th, vel, 1e-3, loss, rng)
+        d0 = opt.diag
+        self.assertEqual(d0["d"], 2 * 4)                 # rank×n_out，只训 B
+        self.assertIsNone(d0["cos_prev"])                # 首步没有上一步 ĝ
+        self.assertIsNone(d0["pj_snr"])                  # dirs=1 无信噪比
+        self.assertAlmostEqual(d0["step_norm"], d0["scale"] * d0["step_pre"])
+        self.assertIn("ssm_out", d0["g_by_hook"])
+        self.assertIn("ssm_out", d0["step_by_hook"])
+        opt.step(th, vel, 1e-3, loss, rng)
+        d1 = opt.diag
+        self.assertIsNotNone(d1["cos_prev"])
+        self.assertGreaterEqual(d1["cos_prev"], -1.0)
+        self.assertLessEqual(d1["cos_prev"], 1.0)
+
+    def test_multi_dir_snr_and_ab_dim(self):
+        th = make_theta(b_scale=1.0)
+        opt = Mezo(LAYOUT, list(LAYOUT), eps=1e-3, dirs=4, momentum=0.0, facs=("a", "b"))
+        opt.step(th, vel_new_template(th), 1e-4, LinearLoss(), np.random.default_rng(11))
+        self.assertEqual(opt.diag["d"], 2 * 8 + 2 * 4)
+        self.assertIsNotNone(opt.diag["pj_snr"])
+
+    def test_reference_cos_recovers_a_real_gradient(self):
+        """线性损失的真梯度恒定：参考投影必须明显为正（不是 cos(prev) 那种 0）。"""
+        th = make_theta(b_scale=1.0)
+        opt = Mezo(LAYOUT, list(LAYOUT), eps=1e-3, dirs=1, momentum=0.0, facs=("b",))
+        opt.step(th, vel_new_template(th), 1e-3, LinearLoss(), np.random.default_rng(5))
+        # 单方向估计与真梯度的夹角期望 ≈ E|Σz|/(‖z‖√d)，d=8 时约 0.3–0.5
+        c = opt.reference_cos(th, LinearLoss(), np.random.default_rng(9), 512)
+        self.assertIsNotNone(c)
+        self.assertGreater(c, 0.15)
+
+    def test_diag_does_not_touch_rng_or_theta(self):
+        """同 seed 同损失，有无仪表跑出来的 θ 必须逐位相同。"""
+        def run(with_diag):
+            th = make_theta(b_scale=1.0)
+            vel = vel_new_template(th)
+            opt = Mezo(LAYOUT, list(LAYOUT), eps=1e-3, dirs=3, momentum=0.9, facs=("b",))
+            rng = np.random.default_rng(23)
+            for _ in range(4):
+                out = opt.step(th, vel, 1e-3, LinearLoss(), rng)
+            return th, out
+        th_a, out_a = run(True)
+        # 关闭旁路只需把 _fill_diag 变成空操作（数值路径完全相同）
+        orig = Mezo._fill_diag
+        try:
+            Mezo._fill_diag = lambda self, *a, **k: None
+            th_b, out_b = run(False)
+        finally:
+            Mezo._fill_diag = orig
+        for l in th_a:
+            for w in th_a[l]:
+                np.testing.assert_array_equal(th_a[l][w][0], th_b[l][w][0])
+                np.testing.assert_array_equal(th_a[l][w][1], th_b[l][w][1])
+        np.testing.assert_array_equal(out_a[0], out_b[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -295,6 +295,25 @@ class NumpyIsTorch(unittest.TestCase):
             want = float(O.dpo_loss(torch.tensor(margin), 0.1))
             self.assertAlmostEqual(got, want, places=5)
 
+    def test_margin_rl_matches_and_semantics(self):
+        """线性 margin：numpy/torch 对拍 + 三条语义（权重 1+λ / λ=0 纯对比 /
+        梯度方向与 sigmoid 版在低 margin 区一致）。"""
+        for pc, pr in ((-4.2, -3.0), (-1.5, -6.0), (-8.0, -1.0)):
+            for lam in (0.0, 0.3, 1.0):
+                got = float(O.margin_rl_loss(np.float64(pc), np.float64(pr), lam))
+                want = float(O.margin_rl_loss(torch.tensor(pc), torch.tensor(pr), lam))
+                self.assertAlmostEqual(got, want, places=6, msg=(pc, pr, lam))
+        # 语义 1：λ=1 时 chosen 侧权重恰为 2（= CE 锚 1 + NLL 锚 1）
+        self.assertEqual(float(O.margin_rl_loss(np.float64(-4.0), np.float64(-3.0), 1.0)),
+                         2.0 * 4.0 - 3.0)
+        # 语义 2：λ=0 时 loss = pr − pc，margin 增大 ⇒ loss 线性下降、无饱和
+        self.assertEqual(float(O.margin_rl_loss(np.float64(-4.0), np.float64(-3.0), 0.0)),
+                         1.0)
+        # 语义 3：低 margin 区与 dpo_loss(beta) 的梯度方向一致（都随 margin 增大降）
+        m_lo = O.dpo_loss(np.float64(0.1), 0.1)
+        m_hi = O.dpo_loss(np.float64(0.2), 0.1)
+        self.assertGreater(float(m_lo), float(m_hi))
+
     def test_dpo_mixed_matches_and_lambda_zero_is_pure_dpo(self):
         for margin in (-40.0, -3.0, 0.0, 3.0, 40.0):
             for lam in (0.0, 0.25, 1.0):

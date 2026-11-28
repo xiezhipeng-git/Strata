@@ -125,7 +125,7 @@ from common.data import (IDENTITY_ROWS, SYSTEM_IDENTITY, THINK_EN, THINK_GEN_EN,
                          load_rollouts, with_thinking)
 from common.encode import answer_seg, enc_answer, enc_transcript, engine_keep, eos_id, name_logprob
 from common.lora import (adapter_layout, init_theta, read_adapter, read_adapter_alpha,
-                         read_adapter_rank, read_geometry, write_adapter)
+                         read_adapter_rank, read_geometry, scope_line, write_adapter)
 from common.schedule import lr_at
 from common.runtime import (PREFILL_CHUNK_CAP, Engine, EngineApi, EngineHttp, engine_argv,
                             launch_engine, resolve_prefill_chunk)
@@ -546,6 +546,8 @@ class EngineMezo:
             loss_fn = raw_fn if base is None else (lambda th: raw_fn(th) - base)
         else:
             loss_fn = lambda th: self.loss_at(th, batch)  # noqa: E731
+        # 信号仪表的「上一步 ĝ」也是跨步状态（同动量：opt 每步重建），由训练器转手。
+        opt._prev_g = getattr(self, "_zo_prev_g", None)
         if getattr(self, "_prof", False):
             _inner = loss_fn
 
@@ -555,7 +557,25 @@ class EngineMezo:
                 self._prof_acc["forward"] += time.perf_counter() - t0
                 self._prof_acc["n"] += 1
                 return v
+        k_ref = int(getattr(args, "zo_diag_ref", 0) or 0)
+        every_ref = max(1, int(getattr(args, "zo_diag_ref_every", 50) or 50))
+        # 相位对齐：signal 行在 (step+1) % zo-diag-every == 0 打印（本步 zo_step 已跑完、
+        # 读的是刚算出的 _zo_ref_cos）。_zo_step_n 进入本步时 == step，取 `== every_ref−1`
+        # 正好落在打印步上；用 0 相位则参考永远算在 step 0/30/60 而打印在 29/59，恒 n/a。
+        do_ref = k_ref > 0 and getattr(self, "_zo_step_n", 0) % every_ref == every_ref - 1
+        if do_ref:                              # 参考梯度算在**本步更新前**的 θ 上
+            _snap = {l: {w: (np.array(a, copy=True), np.array(b, copy=True))
+                         for w, (a, b) in theta[l].items()} for l in layers}
         out = opt.step(theta, vel, lr, loss_fn, rng, step_max=self._step_max_at(lr))
+        self._zo_diag = getattr(opt, "diag", {})   # 只读旁路，优化器状态不因它改变
+        self._zo_prev_g = getattr(opt, "_prev_g", None)
+        if do_ref:
+            # 独立 rng：诊断绝不改变训练的方向流（训练 rng 仍在原地继续）。
+            rng_ref = np.random.default_rng(int(args.seed) + 991_003 + getattr(self, "_zo_step_n", 0))
+            self._zo_ref_cos = opt.reference_cos(_snap, loss_fn, rng_ref, k_ref)
+        # else：保留上一次的参考读数。打印步（zo-diag-every）与参考步（zo-diag-ref-every）
+        # 相位通常错开 1，2026-11-27 实测：两者都设 30 时打印步永远落在非参考步上，
+        # 清空成 None 使 ref-cos 恒为 n/a。诊断语义是「最近一次参考读数」，不随步清零。
         # 上限钉死 = lr 曲线被重归一化吃掉。要计数，否则「调了 --lr-schedule 却没变化」
         # 在日志里完全看不出来（2026-11-21：v4 冷启动 1500 步把 12 题数学打成 1/12，
         # 长锚漂移 −0.73 nats/token = 噪声底 150×，而 lr 一直显示 1.00e-03）。
@@ -1170,6 +1190,23 @@ class EngineMezo:
             pj_arr = np.array(pj_vals)
             pj_disp = f"{pj_arr.mean():+.3e}" if len(pj_arr) == 1 else \
                 f"{pj_arr.mean():+.3e}±{pj_arr.std():.2e}"
+            # 信号诊断：每步都进 metrics（JSONL），控制台按 --zo-diag-every 抽样。
+            # 这是第一个能直接区分「方向有稳定信号」与「随机游走」的读数：
+            # cos_prev ≈ 0 ⇒ 相邻两步的 ĝ 正交 ⇒ 位移只在涨 ‖θ‖，不产生进展。
+            _dg = getattr(self, "_zo_diag", {}) or {}
+            _diag_every = int(getattr(args, "zo_diag_every", 0) or 0)
+            if _diag_every and (step + 1) % _diag_every == 0:
+                _cp = _dg.get("cos_prev")
+                _cm = _dg.get("cos_mom")
+                _snr = _dg.get("pj_snr")
+                print(f"  signal: cos(prev) {'n/a' if _cp is None else f'{_cp:+.3f}'}"
+                      f"  cos(mom) {'n/a' if _cm is None else f'{_cm:+.3f}'}"
+                      f"  |g| {_dg.get('g_norm', float('nan')):.3e}"
+                      f"  step {_dg.get('step_norm', float('nan')):.3e}"
+                      f"  d {_dg.get('d', 0)}"
+                      f"  pj-snr {'n/a' if _snr is None else f'{_snr:+.3f}'}"
+                      f"  ref-cos {'n/a' if getattr(self, '_zo_ref_cos', None) is None else f'{self._zo_ref_cos:+.3f}'}",
+                      flush=True)
             # 给了绝对上限（--zo-step-max）时，rel 会失真：‖b‖ 还在 0.01 量级时，
             # 步长 0.01 就是 rel=1.0，守门的是绝对上限本身。此时不再报 rel 发散。
             _sm = float(getattr(args, "zo_step_max", 0.0) or 0.0)
@@ -1195,6 +1232,12 @@ class EngineMezo:
                            pj=float(pj_arr.mean()), pj_std=float(pj_arr.std()) if len(pj_arr) > 1 else None,
                            rel=rel, theta_norm=norm, theta_norm_train=mov,
                            lr=lr_now, ms=round(ms, 1),
+                           zg_d=_dg.get("d"), zg_pj_snr=_dg.get("pj_snr"),
+                           zg_g_norm=_dg.get("g_norm"), zg_cos_prev=_dg.get("cos_prev"),
+                           zg_cos_mom=_dg.get("cos_mom"), zg_step_norm=_dg.get("step_norm"),
+                           zg_scale=_dg.get("scale"), zg_ref_cos=getattr(self, "_zo_ref_cos", None),
+                           zg_by_hook=_dg.get("g_by_hook"),
+                           zg_step_by_hook=_dg.get("step_by_hook"),
                            tok=int(sum(len(it.get("seq") or it.get("c_seq") or []) for it in batch)))
 
             if theta_guard_exceeded(norm, _th0, _g_rel):
@@ -1633,6 +1676,34 @@ class DpoMezo(EngineMezo):
             losses.append(float(objectives.dpo_mixed_loss(
                 margin, beta_eff, pol_c / max(1, nc),
                 getattr(self.args, "dpo_nll_weight", 0.0))))
+        return float(np.mean(losses)) if losses else 0.0
+
+
+class MarginMezo(DpoMezo):
+    """--algo margin：稠密对比 reward（零阶 RL，线性 margin）。
+
+    DPO 判负（2026-11-27 #16）后的修正形态：rejected 换成**固定对手串** +
+    整段全 token 压制（excess 在自采串上选不出 token 是判负根因）；loss 不走
+    sigmoid（σ 自限在 margin 大后熄火），直接线性组合
+    `objectives.margin_rl_loss`：抬 chosen 每 token logp（锚权重 1+λ）+
+    压 rejected 每 token logp。对手串与 chosen 共享开头前缀、从身份 token
+    分叉，压制的概率只会流向已被 CE 强抬的 chosen 延续。
+
+    数据格式与 DPO 相同（prompt/chosen/rejected），`--select-tokens` 必须传
+    `all` 或 `off`（excess 掩码语义与本目标冲突）。margin_stats 沿用 DpoMezo
+    的 Δ−Δ 口径：θ₀ 常数在零阶差分里消掉，仅作训练侧监控，判据仍是统一考场。
+    """
+    objective = "margin"
+
+    def loss_at(self, th: dict, batch: list[dict]) -> float:
+        self.swap(th, self.plus_path)
+        losses = []
+        lam = float(getattr(self.args, "dpo_nll_weight", 0.0) or 0.0)
+        for it in batch:
+            sc, _ = self.eng.score(it["c_seq"]); sr, _ = self.eng.score(it["r_seq"])
+            pc = float(np.sum(self._seg(it, sc, "c"))) / max(1, it["c_ntok"])
+            pr = float(np.sum(self._seg(it, sr, "r"))) / max(1, it["r_ntok"])
+            losses.append(float(objectives.margin_rl_loss(pc, pr, lam)))
         return float(np.mean(losses)) if losses else 0.0
 
 
@@ -2103,7 +2174,8 @@ class LuspoMezo(GrpoMezo):
     objective = "luspo"
 
 
-TRAINER_FOR = {"ce": SftMezo, "dpo": DpoMezo, "grpo": GrpoMezo, "luspo": LuspoMezo}
+TRAINER_FOR = {"ce": SftMezo, "dpo": DpoMezo, "grpo": GrpoMezo, "luspo": LuspoMezo,
+               "margin": MarginMezo}
 
 
 def load_init_theta(args, layout: dict, init_path: str):
@@ -2181,7 +2253,7 @@ def main() -> int:
                     help="跳过开跑前的 adapter 自检。自检 = 把选中层的 B 换成随机数后 SCORE 一次，"
                          "logp 必须变；不变就说明引擎的前向没应用 LoRA（零阶差分恒为 0，"
                          "训练会跑完但什么都没发生）。代价两次 256 token 的 SCORE")
-    ap.add_argument("--objective", choices=("ce", "dpo", "grpo", "luspo"), default="ce",
+    ap.add_argument("--objective", choices=("ce", "dpo", "grpo", "luspo", "margin"), default="ce",
                     help="算法 = 目标函数（与 train.py --algo 对应）；损失数学都来自 objectives.py")
     ap.add_argument("--data", default="identity", help="ce：identity 或 jsonl(prompt,answer)")
     ap.add_argument("--conv-data", default="",
@@ -2196,7 +2268,7 @@ def main() -> int:
     ap.add_argument("--beta", type=float, default=0.1, help="DPO 的 β")
     ap.add_argument("--dpo-nll-weight", type=float, default=0.0, metavar="L",
                     help="DPO + λ·NLL(chosen) 正则：纯 DPO 的 sigmoid 在 margin 翻正后梯度"
-                         "自限（β_eff≈4.5 时 margin +1.6 即 0.07%），chosen 绝对 logp 推不到"
+                         "自限（β_eff≈4.5 时 margin +1.6 即 0.07%%），chosen 绝对 logp 推不到"
                          " argmax 翻口；NLL 项不过 sigmoid，饱和区仍满梯度（零阶侧零额外 "
                          "SCORE：pol_c 已算）。λ=0 纯 DPO；λ=1 时 NLL 部分恰为同几何 CE")
     ap.add_argument("--group-size", type=int, default=4, help="GRPO：一条 prompt 的采样条数 K")
@@ -2341,7 +2413,7 @@ def main() -> int:
     ap.add_argument("--zo-step-max", type=float, default=0.0, metavar="STEPMAX",
                     help="每步**绝对**步长上限 ‖Δθ‖（LoRA 的 B 空间单位，0=关=默认）。"
                          "**它是安全阀，不是步长控制器**：给了它就要看日志里的钉死率，"
-                         "100% 意味着每步都被重归一化回同一个范数，`|pj|` 的幅值信息一并丢失 ⇒ "
+                         "100%% 意味着每步都被重归一化回同一个范数，`|pj|` 的幅值信息一并丢失 ⇒ "
                          "更新退化成固定步长的 normalized SGD，而那会**在最优点附近照样走大步**，"
                          "于是「学会目标」与「伤到其他能力」必然同步发生。"
                          "实测（2026-11-23，identity 21+12，末 2 层 rank4，d=69632，"
@@ -2373,26 +2445,38 @@ def main() -> int:
     ap.add_argument("--zo-layers", type=int, default=0, metavar="K",
                     help="只更新**末 K 层**（0=全部）。零阶单方向的信噪比是 1/√d，"
                          "d = Σ rank×(n_in+n_out)（48 层 rank8 ⇒ 3.34e6，末 2 层 rank4 ⇒ 6.97e4）。"
-                         "默认（--zo-projs out）每层一个矩阵（QSA 层 attn_output / GDN 层 ssm_out），"
-                         "「K 层」= K 个输出投影；--zo-projs all 时每层 3–4 个挂点，d 按挂点数放大 —— "
-                         "想改中间层（事实召回所在）请用 --zo-range")
+                         "默认 0 = 全部层（历史启动脚本全都传了 --zo-layers 2，于是每条 MeZO 臂只动过末 2 层的"
+                         "输出投影）；要缩小**每步**的 d 用 --zo-block K（轮转覆盖），不要用它永久关掉层。"
+                         "K 层的 d 按当前 --zo-projs 的每层挂点数放大。"
+                         "想只改中间层（事实召回所在）请用 --zo-range")
     ap.add_argument("--zo-range", default="", metavar="L0,L1[,STEP]",
                     help="只更新层号区段（含两端），可带步长：`20,34` / `20` / `12,44,4`。"
                          "与 --zo-layers 互斥。为什么需要它：输出投影只给词表加与位置无关的偏置，"
                          "而「在位置 t 说 X」要改中间层写进 KV 的事实；历史 run 全是末 1–2 层")
-    ap.add_argument("--zo-projs", default="out", choices=["out", "all", "ffn", "all+ffn"],
+    ap.add_argument("--zo-projs", default="all", choices=["out", "all", "ffn", "all+ffn"],
                     metavar="out|all|ffn|all+ffn",
-                    help="adapter 挂哪些投影。out（默认，历史路径）= 每层只挂输出投影"
-                         "（QSA 层 attn_output / GDN 层 ssm_out）；all = 对齐 InferZO 的全模块口径"
-                         "（QSA 层加 attn_q/attn_k/attn_v，GDN 层加 attn_qkv/attn_gate，即引擎适配的"
-                         "全部 7 类矩阵）；ffn = 每层 shared expert 的 gate/up/down（专家 FFN 的入口，"
-                         "r=4 约 1.8 M 参数）；all+ffn = 两者相加。注意：挂点多 ⇒ d 大 ⇒ 零阶信噪比"
-                         "1/√d 更差，且每步的 adapter 写盘/换装开销按挂点数放大 —— 这是能力项，"
-                         "不是默认更优")
+                    help="adapter 挂哪些投影（挂点集合的唯一出处是 common/lora.ENGINE_HOOKS = 引擎 LoRA "
+                         "模块适配的 10 个投影）。all（默认，2026-11-26 起）= 引擎适配的 7 个注意力投影"
+                         "（QSA 层 attn_q/attn_k/attn_v/attn_output，GDN 层 attn_qkv/attn_gate/ssm_out，"
+                         "48 层共 156 个模块）；out（历史路径）= 每层只挂输出投影，48 个模块；"
+                         "ffn = 每层 shared expert 的 gate/up/down（144 个）；all+ffn = 两者相加（300 个）。"
+                         "注意：挂点多 ⇒ d 大 ⇒ 单方向零阶信噪比 1/√d 更差 —— 覆盖范围与每步 d 要分开管："
+                         "范围靠这里 + --zo-layers 0，每步 d 靠 --zo-factors b（只训 B）与 --zo-block K"
+                         "（每步只动 K 层、轮转覆盖）")
     ap.add_argument("--zo-block", type=int, default=0, metavar="K",
                     help="在上面的层集里**每步只动 K 层**、按步轮转（0=每步全动）。零阶信噪比 ∝ 1/√d，"
                          "而覆盖全层又要求 d 大，块坐标把两者拆开：每步 d 小、多步轮转覆盖全层。"
                          "代价是动量的跨层连续性（K 层 ⇒ 间隔 ceil(L/K) 步，动量衰减该次方）")
+    ap.add_argument("--zo-diag-every", type=int, default=0, metavar="N",
+                    help="每 N 步在 stdout 打一行零阶信号诊断（0=只写 metrics、不刷屏）。"
+                         "诊断量：ĝ 与上一步 ĝ 的 cos、|ĝ|、实际位移、多方向 pj 信噪比、"
+                         "各挂点的 ĝ/位移分布；不采额外方向、不多一次前向")
+    ap.add_argument("--zo-diag-ref", type=int, default=0, metavar="K",
+                    help="每 --zo-diag-ref-every 步用 K 个独立方向重估一个参考 ĝ，"
+                         "报告 cos(本步 ĝ, 参考 ĝ)。cos(prev)≈0 在两点估计下是预期值，"
+                         "判有无真信号必须看这个投影；每做一次多花 K×2 次前向，默认关")
+    ap.add_argument("--zo-diag-ref-every", type=int, default=50, metavar="N",
+                    help="参考 ĝ 的诊断间隔（默认 50 步；只在 --zo-diag-ref>0 时生效）")
     ap.add_argument("--batch-rows", type=int, default=1,
                     help="每个方向用几条样本求损失（0 = 全部；数据小就全量，损失方差再降一档）")
     ap.add_argument("--no-answer-eos", dest="answer_eos", action="store_false",
@@ -2491,6 +2575,12 @@ def main() -> int:
                     help="jsonl；每次 eval 对这些题 GEN 并判分（_eval_hard.success_eval），出「到 100%% 的耗时」曲线")
     ap.add_argument("--success-max-new", type=int, default=512,
                     help="成功率评测的生成预算（协议口径，基线测量与训练后必须同值）")
+    ap.add_argument("--success-channels", choices=("train", "both"), default="train",
+                    help="success 评测量哪几条通道。train=只量训练目标所在的那条（默认，成本不变）；"
+                         "both=再把另一条通道也量一遍，读数带通道前缀、指标 tag 为 success_<通道>。"
+                         "跨臂比较请用 training/eval_unified.py（预算按题集×通道登记，见 common/evalgen.py）")
+    ap.add_argument("--probe-max-new", type=int, default=64,
+                    help="每次 eval 对 --probe 那条问法的贪心生成预算（只做展示，不判分）")
     ap.add_argument("--metrics", default="",
                     help="训练指标 JSONL（每步/每轮一行，写完立即 flush）。RSI 控制器 tail 它即可，"
                          "不必等训练退出。留空 = 不记录（默认行为不变）")
@@ -2520,6 +2610,9 @@ def main() -> int:
     # 参数量：每层每个挂点 r*(n_in + n_out)
     n_params = sum(args.rank * (n_in + n_out) for projs in layout.values() for n_in, n_out in projs.values())
     print(f"theta: {n_params / 1e6:.2f} M fp32 params over {len(layout)} layers", flush=True)
+    # 「这条 run 能改多少权重」必须让日志自己带出来（2026-11-26 之前的每个 MeZO run 都是
+    # --zo-layers 2 + 默认 out ⇒ 2 个模块 / d = 69,632，而没人从日志里看出来）。
+    print(scope_line(layout, args.rank, "ab" if args.zo_factors == "ab" else "b"), flush=True)
 
     init_path = args.init_adapter or os.path.join(args.work, "init.gguf")
     if args.resume and args.init_adapter:
