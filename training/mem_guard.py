@@ -138,7 +138,11 @@ def estimate_engine_gib(seq_len: int, kv: str = "auto") -> float:
 
 # 桌面/系统自身的显存占用容忍（实测本机浏览器+输入法 ~1 GiB）。低于它说明卡上住着
 # 别的大户 —— 在引擎世界这只可能是另一个引擎实例。
-EXCLUSIVE_ALLOWANCE_MIB = 2048.0
+# 可用 STRATA_EXCLUSIVE_ALLOWANCE_MIB 覆盖：2026-11-26 实测桌面（Edge+WPS+WorkBuddy）
+# 占到 1529 MiB，距 2048 只剩 ~0.5 GiB，多开一个网页就把独占检查误拦成「有引擎驻留」
+# （空闲 47090 / 阈值 49140−2048=47092，差 2 MiB）。一个引擎驻留 ≥16 GiB，
+# 容忍量放到 3072 仍能拦住真正的双驻留。
+EXCLUSIVE_ALLOWANCE_MIB = float(os.environ.get("STRATA_EXCLUSIVE_ALLOWANCE_MIB", "2048"))
 
 _UNSET = object()   # 区分「调用方没注入 free」与「注入了 None（= 查询失败）」
 
