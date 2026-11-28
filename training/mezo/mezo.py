@@ -265,6 +265,10 @@ class EngineMezo:
                 print(f"{self.objective}：--select-tokens 不适用（不是逐 token CE），按 off 处理",
                       flush=True)
             return
+        if sel == "first":
+            raise SystemExit("ce 的前缀截断口径是 --select-first K 配 excess（按起点 CE 排序），"
+                             "不是 --select-tokens first（那是 dpo/margin 的分歧区掩码，"
+                             "两侧前 K 位、不按 CE）")
         if sel == "off":
             if float(getattr(self.args, "select_mass", 0.0) or 0.0) > 0:
                 raise SystemExit("--select-mass 自己就决定选哪些 token，与 --select-tokens off 互斥")
@@ -1626,14 +1630,16 @@ class DpoMezo(EngineMezo):
             seg_c = self._seg(it, sc, "c"); seg_r = self._seg(it, sr, "r")
             it["ref_c"] = float(np.sum(seg_c))
             it["ref_r"] = float(np.sum(seg_r))
+            # 掩码口径（excess / margin 的 first-K）都从这两份 ref 段取数，
+            # 所以无论哪种选择都存下来（几 KB 量级，不省这个）。
+            it["ref_c_seg"] = seg_c
+            it["ref_r_seg"] = seg_r
             if excess:
                 # 双侧各选各的（与反传线同语义）：chosen 只留「起点惊讶」的事实
                 # token，rejected 只压它惊讶的 token —— 模型本来就会的开场/格式
                 # token 不被 rejected 项连坐下压。ce = −logp；某侧全不惊讶退回全量。
                 thresh = self.args.select_thresh
                 first = getattr(self.args, "select_first", 0)
-                it["ref_c_seg"] = seg_c
-                it["ref_r_seg"] = seg_r
                 for side, seg in (("c", seg_c), ("r", seg_r)):
                     m = np.asarray(guard.select_mask([-v for v in seg], thresh, first),
                                    dtype=bool)
@@ -1700,10 +1706,15 @@ class MarginMezo(DpoMezo):
     压 rejected 每 token logp。对手串与 chosen 共享开头前缀、从身份 token
     分叉，压制的概率只会流向已被 CE 强抬的 chosen 延续。
 
-    数据格式与 DPO 相同（prompt/chosen/rejected），`--select-tokens` 必须传
-    `all` 或 `off` —— excess（**恰好是默认值**）会被 load_items 运行时拦截：
-    继承的 theta0_cache 会算 c_sel/r_sel 掩码供 margin_stats 监控用，而本目标
-    的 loss_at 走 _seg 整段，两条口径静默错位（2026-11-29 审查发现）。
+    数据格式与 DPO 相同（prompt/chosen/rejected），`--select-tokens` 支持
+    `all` / `off` / `first` —— excess（**恰好是默认值**）会被 load_items 运行时
+    拦截：继承的 theta0_cache 会算 c_sel/r_sel 掩码供 margin_stats 监控用，而本
+    目标的 loss 走整段，两条口径静默错位（2026-11-29 审查发现）。
+    `first` = #25 候选①：两侧各取答案段**前 K 个 token**（`--select-first K`，
+    K≈32 即分歧区宽度）。机制依据（2026-11-28 数独三臂判负的教训）：chosen 与
+    rejected 从第一 token 结构性分叉时，整段均值口径的压强被长尾摊薄，被压的
+    概率质量流向相似的替代延续而非目标 —— 而 argmax 只在第一个条件分布上做决定，
+    压强必须集中在分歧点。loss 与 margin_stats 走同一张掩码，口径恒一致。
     margin_stats 沿用 DpoMezo 的 Δ−Δ 口径：θ₀ 常数在零阶差分里消掉，
     仅作训练侧监控，判据仍是统一考场。
     """
@@ -1712,14 +1723,36 @@ class MarginMezo(DpoMezo):
     def load_items(self) -> list[dict]:
         # fail-fast 在 init 期（早于任何 SCORE）：excess 掩码只压「起点惊讶」的位置，
         # 而自采对手串上几乎选不出 token —— 那正是 #16 判负的根因；margin 的语义就是
-        # 固定对手串 + 整段压。all/off 下继承的 theta0_cache 不产掩码，loss 与监控同口径。
+        # 固定对手串 + 整段（或前 K 位）压。all/off/first 下继承的 theta0_cache 的
+        # excess 分支都不触发，loss 与监控同口径。
         sel = getattr(self.args, "select_tokens", "excess")
         if sel == "excess":
             raise SystemExit(
                 "--objective margin 与 --select-tokens excess 互斥：excess 只压自采串上"
                 "选不出 token 的高惊讶位（#16 判负根因），且掩码口径与 margin 的整段 loss"
-                "错位。传 --select-tokens all（整段压制，margin RL 的定型配方）或 off")
+                "错位。传 all（整段压制）/ off（整段平均）/ first（前 K 位，配 --select-first）")
         return super().load_items()
+
+    def theta0_cache(self) -> None:
+        # first 口径：在继承的 ref 缓存之上，两侧各取答案段前 K 位做掩码。
+        if getattr(self.args, "select_tokens", "excess") == "first":
+            k = int(getattr(self.args, "select_first", 0) or 0)
+            if k <= 0:
+                raise SystemExit("--select-tokens first 需要 --select-first K"
+                                 "（K≈分歧区宽度，32 是合理起点）")
+            super().theta0_cache()
+            for it in self.items:
+                for side in ("c", "r"):
+                    n = len(it[f"ref_{side}_seg"])
+                    m = np.zeros(n, dtype=bool)
+                    m[:min(k, n)] = True
+                    it[f"{side}_sel"] = m
+            sel_n = sum(int(it["c_sel"].sum()) + int(it["r_sel"].sum())
+                        for it in self.items)
+            print(f"margin first-K selection: K={k}，两侧各取答案段前 {k} 位"
+                  f"（共 {sel_n} 位进 loss，divergence 区）", flush=True)
+            return
+        super().theta0_cache()
 
     def loss_at(self, th: dict, batch: list[dict]) -> float:
         self.swap(th, self.plus_path)
@@ -1727,8 +1760,14 @@ class MarginMezo(DpoMezo):
         lam = float(getattr(self.args, "dpo_nll_weight", 0.0) or 0.0)
         for it in batch:
             sc, _ = self.eng.score(it["c_seq"]); sr, _ = self.eng.score(it["r_seq"])
-            pc = float(np.sum(self._seg(it, sc, "c"))) / max(1, it["c_ntok"])
-            pr = float(np.sum(self._seg(it, sr, "r"))) / max(1, it["r_ntok"])
+            seg_c = self._seg(it, sc, "c"); seg_r = self._seg(it, sr, "r")
+            # 掩码口径（first）与整段口径（all/off）在同一处收敛：
+            # 抬/压的都是「每 token 平均 logp」，分母 = 实际进 loss 的位数。
+            mc, mr = it.get("c_sel"), it.get("r_sel")
+            nc = it["c_ntok"] if mc is None else int(mc.sum())
+            nr = it["r_ntok"] if mr is None else int(mr.sum())
+            pc = float(np.sum(seg_c if mc is None else seg_c[mc])) / max(1, nc)
+            pr = float(np.sum(seg_r if mr is None else seg_r[mr])) / max(1, nr)
             losses.append(float(objectives.margin_rl_loss(pc, pr, lam)))
         return float(np.mean(losses)) if losses else 0.0
 
@@ -2535,21 +2574,28 @@ def main() -> int:
                          "收尾」，生成时答案末尾没有「停」这个出口，概率质量回到高概率 token 就成了"
                          " `由由由由…` / `当前当前…` / `-git-git-git…` 的自环复读；闸门要对抗的对手"
                          "也正是这个 token，它在那个位置从没被训练过，gate CE 就一直卡在 11 附近")
-    ap.add_argument("--select-tokens", choices=("off", "excess", "all"), default="excess",
+    ap.add_argument("--select-tokens", choices=("off", "excess", "all", "first"), default="excess",
                     help="token 选择：excess=只有训练起点策略觉得意外（ref CE > --select-thresh）的"
                          "答案 token 进 loss，基座本来就会的 token 拿不到梯度（Rho-1 选择性建模）；"
                          "off=全答案段平均；all=**整段都进 loss**，再把 ref CE > --select-thresh 的"
-                         "位置按 --span-weight 加权（必须给 --span-weight）。"
+                         "位置按 --span-weight 加权（必须给 --span-weight）；"
+                         "first=答案段前 --select-first K 位（只对 dpo/margin 生效：分歧区集中压强，"
+                         "#25 候选①；ce 的截断口径用 --select-first 配 excess，不要用这个）。"
                          "excess 的问题是没选中的位置无人约束、被更新带跑；all 保住每一位的梯度，"
-                         "只让难位置主导方向。与反传线 backward/sft.py 同名同默认值，只对 --objective ce 生效")
+                         "只让难位置主导方向。与反传线 backward/sft.py 同名同默认值，"
+                         "excess/all/off 只对 --objective ce 生效")
     ap.add_argument("--select-thresh", type=float, default=1.0, metavar="NATS",
                     help="excess 的阈值（nats）：ref CE 严格大于它才进 loss。1.0 ≈ 基座给该 token 的概率 < e^-1")
     ap.add_argument("--select-first", type=int, default=0, metavar="N",
-                    help="每条样本只训练 excess 选中的**前 N 个** token（0=不限，默认）。"
+                    help="两种语义，看 --select-tokens："
+                         "① excess（ce 路径）= 每条样本只训练选中项的**前 N 个** token（0=不限，默认）。"
                          "「闸门课程」：追加式数据的生成卡在追加段第一个 token 上（θ₀ CE 12.3），"
                          "它只占选中量 5%%，却决定后面 95%% 的位置在生成时能否被访问到。"
                          "2026-11-14 实测 --select-first 0（=idC）跑 3000 步：追加段均值 5.30→3.90，"
-                         "12 条闸门 CE 中位数 8.70→9.08（反升），success 仍 0/5")
+                         "12 条闸门 CE 中位数 8.70→9.08（反升），success 仍 0/5。"
+                         "② first（dpo/margin）= **分歧区宽度 K**：两侧答案段各取前 K 位进 loss，"
+                         "不按 CE 排序（#25 候选①：argmax 只在第一个条件分布上做决定，压强必须"
+                         "集中在分歧点，整段均值口径会被长尾摊薄）。K≈32 起步")
     ap.add_argument("--select-cluster", action="store_true",
                     help="**通用**口径：逐行减去均值后求最大子段（= 这一行里「最大的那一件事」），"
                          "再按 ref CE 补若干段外孤立高点。与 --select-mass 的区别是它先回答"
