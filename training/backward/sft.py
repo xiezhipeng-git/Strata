@@ -175,7 +175,7 @@ def text_model(model):
 # **契约本体已搬到 `common/chat.py`**（`prompt_spec` + `ChatRenderer`）：两条训练线
 # 各用各的 tokenizer，但 messages 与模板参数的拼法只能有一份，否则「训练走非思考
 # 模板、评测走思考模板」这类偏移会再次出现。
-from common.chat import ChatRenderer, prompt_spec  # noqa: E402,F401  re-export
+from common.chat import ChatRenderer, prompt_spec, template_thinks  # noqa: E402,F401  re-export
 
 CHAT_TEMPLATE_NAME = "chat_template.jinja"
 
@@ -801,6 +801,16 @@ def main() -> int:
     ap.add_argument("--pretrain-data", default="",
                     help="prep_pretrain.py 产出的 uint32 [n, seqlen] npy：预训练形状，"
                          "整块全 token loss（plen=1），测真实吞吐用")
+    ap.add_argument("--think-align", action="store_true",
+                    help="每条数据追加一个 think_on 通道 sibling：prompt 留 `<think>` 开标签，"
+                         "用训练起点（B=0）模型自己生成的思考段 pass-through（不计 loss），"
+                         "只监督 `</think>` 之后的答案段。off-only 训练把 think_on 变成 OOD "
+                         "输入，LoRA 位移外推过去就是思考通道复读的来源（bwd_id_fam on 11/20 "
+                         "loop7，2026-11-29 根因）。不动数据集本身——同一问法的两个渲染通道，"
+                         "判据仍是独立 held-out 考场")
+    ap.add_argument("--think-align-budget", type=int, default=512, metavar="N",
+                    help="think-align 生成思考段的预算上限；base 在该问法上不写 `</think>`"
+                         "就 fail-fast（说明这条数据的 on 通道 sibling 造不出来）")
     ap.add_argument("--seqlen", type=int, default=2048, help="--pretrain-data 的块长")
     ap.add_argument("--dpo-data", default="",
                     help="偏好对 jsonl（每行 {\"prompt\",\"chosen\",\"rejected\"}，支持 {developer} 占位符）。"
@@ -1202,6 +1212,55 @@ def main() -> int:
         print(f"pretrain data: {len(enc)} blocks × {args.seqlen} tokens", flush=True)
     else:
         enc = [encode(tok, q, a, renderer=renderer) for q, a in data]   # [(ids, plen), ...]
+        if args.think_align:
+            # think_on sibling：训练起点（B=0）模型在 on 通道自己写思考，pass-through；
+            # 梯度只盯 `</think>` 之后的答案段。off-only 训练的 LoRA 位移在 on 通道上
+            # 是外推（bwd_id_fam on 11/20 loop7 根因），sibling 把 on 分布纳入训练集。
+            if dpo_rows is not None:
+                raise SystemExit("--think-align 暂不支持 --dpo-data（偏好对的通道对齐要另设计）")
+            if args.pretrain_data:
+                raise SystemExit("--think-align 与 --pretrain-data 互斥")
+            t_ta = time.time()
+            renderer_on = renderer.channel(None)
+            _tail = tok.decode(renderer_on.prompt_ids("x")[-4:])
+            if not _tail.rstrip().endswith("<think>"):
+                raise SystemExit(
+                    f"think-align: on 通道 sibling 的渲染末尾不是 `<think>` 开标签"
+                    f"（实测尾段 {_tail!r}，模板走了空思考分支）—— 训练会仍然只见 off 分布，"
+                    "开关形同虚设")
+            think_close = tok("</think>", add_special_tokens=False).input_ids
+            was_training = model.training
+            model.eval()
+            # no_grad 必须包住整个生成循环：_torch_gen 自己不带（它的 docstring 说
+            # 「生成本身在 no_grad 下」是错的——LoRA 参数 requires_grad=True 时每次
+            # 前向都建图，512 tok × 62 条能把图攒到 33 GiB，bwd_ta_smoke 实测 OOM
+            # 59.7 GiB；sample_identity 的 48 tok 只是侥幸没炸）。model=model 仍传：
+            # 只用它的「临时关检查点」副作用，与梯度无关。
+            with torch.no_grad():
+                gen = _torch_gen(body, head, tok, renderer_on, model=model)
+                for q, a in data:
+                    p_on = renderer_on.prompt_ids(q)
+                    g = gen(q, args.think_align_budget)
+                    ids = g["ids"]
+                    pos = next((i for i in range(len(ids) - len(think_close) + 1)
+                                if ids[i:i + len(think_close)] == think_close), None)
+                    if pos is None:
+                        raise SystemExit(
+                            f"think-align: 「{q[:30]}」的思考段在预算 {args.think_align_budget} 内"
+                            f"没有 `</think>`（base 生成 finish={g['finish']}）—— sibling 造不出来，"
+                            "加大 --think-align-budget 或换这条数据")
+                    seg = ids[:pos + len(think_close)]        # 思考段 + 闭标签，全 pass-through
+                    ans = tok(a, add_special_tokens=False).input_ids
+                    enc.append((p_on + seg + ans + [tok.eos_token_id],
+                                len(p_on) + len(seg)))
+            if was_training:
+                model.train()
+            torch.cuda.empty_cache()
+            _ta_lens = sorted(len(b) - pl for b, pl in enc[len(data):])
+            print(f"think-align: +{len(data)} 个 think_on sibling"
+                  f"（答案段 {_ta_lens[len(_ta_lens) // 2] if _ta_lens else 0} tok 中位，"
+                  f"总长 {min(len(b) for b, _ in enc[len(data):])}–{max(len(b) for b, _ in enc[len(data):])} tok，"
+                  f"生成 {time.time() - t_ta:.0f}s）—— loss 只盯 `</think>` 之后", flush=True)
     lens = [len(b) for b, _ in enc]   # 全量：训练报告按 ce_ref 的行数索引，写死前 12 条会在 >12 行数据上越界（the end-of-run report crashed after step 40 on 26-row data, adapter save never ran）
     print("seq lens:", lens, flush=True)
     # 目标里到底有没有「推理链」—— 这件事不看不知道：2026-11-18 把 24 条 MATH 的

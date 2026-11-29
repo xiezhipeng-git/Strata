@@ -58,11 +58,26 @@ class ChatRenderer:
         # False = 模板的空思考段分支（通道 think_off）。评测要在两条通道上都量同一个
         # adapter（`common/evalgen.py`），而训练侧的 renderer 是按训练目标定的 —— 复制一份、
         # 只改这一个字段，就得到另一条通道的 renderer，其余契约（system/effort/模板）逐字不变。
-        self.think = enable_thinking if self.enabled else False
+        # legacy（无契约字段）下 None 与 False 都落 False —— 历史渲染逐字不变；
+        # legacy 要 on 通道必须走 channel(None)（显式覆盖，见下）。
+        self.think = enable_thinking if self.enabled else (False if enable_thinking is None else enable_thinking)
+
+    def channel(self, think: bool | None) -> "ChatRenderer":
+        """思考通道 sibling：契约字段逐字复制，只改思考开关。
+
+        契约模式下 = 复制 system/effort/模板、重设 `enable_thinking`；
+        legacy 模式没有契约字段，sibling 直接把开关写进实例（None = 模板留
+        `<think>` 开标签）。think-align 双通道训练靠它拿到另一条通道的渲染。"""
+        if self.enabled:
+            return ChatRenderer(self.tok, system=self.system, reasoning_effort=self.effort,
+                                chat_template=self.template, enable_thinking=think)
+        r = ChatRenderer(self.tok)
+        r.think = think
+        return r
 
     def prompt_ids(self, q: str) -> list:
         if not self.enabled:
-            msgs, kw = prompt_spec(q, enable_thinking=False)
+            msgs, kw = prompt_spec(q, enable_thinking=self.think)
         else:
             msgs, kw = prompt_spec(q, system=self.system, enable_thinking=self.think,
                                    reasoning_effort=self.effort)

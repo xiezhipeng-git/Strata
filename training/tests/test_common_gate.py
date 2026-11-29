@@ -192,6 +192,34 @@ class PromptContract(unittest.TestCase):
         self.assertIn("prompt_spec", src_rnd)
 
 
+class RendererChannel(unittest.TestCase):
+    """`channel()` 的 sibling 语义：契约字段逐字复制、只改思考开关；legacy 默认逐字不变。
+
+    think-align 双通道训练靠 channel(None) 拿 on 通道渲染——若 legacy 默认被这层
+    改动带偏（off 变 on），所有历史训练口径就全漂了，这条测试就是护栏。"""
+
+    class _Tok:
+        def apply_chat_template(self, msgs, **kw):
+            et = kw.get("enable_thinking", "missing")
+            return {"missing": [1], False: [0], True: [2]}[et]
+
+    def test_legacy_default_unchanged(self):
+        r = ChatRenderer(self._Tok())
+        self.assertEqual(r.prompt_ids("q"), [0], "legacy 默认仍是空思考段（历史逐字不变）")
+
+    def test_legacy_on_channel(self):
+        r = ChatRenderer(self._Tok()).channel(None)
+        self.assertEqual(r.prompt_ids("q"), [1], "legacy on 通道 = 不传 enable_thinking")
+
+    def test_contract_channel_copies_fields(self):
+        base = ChatRenderer(self._Tok(), system="S", reasoning_effort="low", chat_template="T")
+        on, off = base.channel(None), base.channel(False)
+        for r in (on, off):
+            self.assertEqual((r.system, r.effort, r.template), ("S", "low", "T"))
+        self.assertEqual(on.prompt_ids("q"), [1])
+        self.assertEqual(off.prompt_ids("q"), [0])
+
+
 class JudgeRows(unittest.TestCase):
     """`--success-data` 的判分循环也必须可注入后端：判据（judge 三档）是共享的，
     生成是后端特有的。否则「到 100% 要多久」在两条线上又是两件事。"""
