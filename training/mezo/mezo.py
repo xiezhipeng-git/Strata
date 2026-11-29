@@ -1617,7 +1617,8 @@ class DpoMezo(EngineMezo):
                 rs, rn = enc_answer(self.tok, self.render, r["prompt"], r["rejected"],
                                     eos=self.eos)
                 items.append({"c_seq": cs, "c_start": cn, "r_seq": rs, "r_start": rn,
-                              "c_ntok": len(cs) - cn, "r_ntok": len(rs) - rn})
+                              "c_ntok": len(cs) - cn, "r_ntok": len(rs) - rn,
+                              "prompt": r["prompt"], "idx": len(items)})
         return items
 
     def _seg(self, it: dict, slp, side: str) -> np.ndarray:
@@ -1753,8 +1754,66 @@ class MarginMezo(DpoMezo):
                         for it in self.items)
             print(f"margin first-K selection: K={k}，两侧各取答案段前 {k} 位"
                   f"（共 {sel_n} 位进 loss，divergence 区）", flush=True)
+            self._build_anchor_pool()
             return
         super().theta0_cache()
+        self._build_anchor_pool()
+
+    def _build_anchor_pool(self) -> None:
+        """think 锚池：θ₀ 模型在 on 通道自己写思考，到 </think> 截断，缓存 ref logp。
+
+        锚项 −mean logp(生成段) 在两点差分下只升不压（与 chosen 项同向），对抗整段
+        压制对 think 生成的附带伤害。抽样用确定性轮转（cursor），不用 rng——两点
+        差分的两次 loss_at 调用必须抽到**同一条**锚，rng 消耗还会污染同种子复现。"""
+        na = int(getattr(self.args, "think_anchor", 0) or 0)
+        self.anchor_items: list[dict] = []
+        if na <= 0:
+            return
+        close = self.tok.encode("</think>", parse_special=True)
+        budget = int(getattr(self.args, "think_anchor_budget", 512))
+        pool_n = max(na, int(getattr(self.args, "think_anchor_pool", 16)))
+        t0 = time.time()
+        skipped = 0
+        for it in self.items[:pool_n]:
+            p = it.get("prompt")
+            if not p:                       # messages 转录路径暂不支持锚池
+                skipped += 1
+                continue
+            prompt_ids = self.tok.encode(self.render(p), parse_special=True)
+            gen_ids, _ = self.eng.gen(prompt_ids, budget)
+            pos = next((i for i in range(len(gen_ids) - len(close) + 1)
+                        if gen_ids[i:i + len(close)] == close), None)
+            if pos is None:                 # 预算内没闭合：该条造不出锚，跳过并计数
+                skipped += 1
+                continue
+            seq = prompt_ids + gen_ids[:pos + len(close)]
+            start = len(prompt_ids)
+            ref, _ = self.eng.score(seq)
+            it["anchor_seq"] = seq
+            it["anchor_start"] = start      # 锚 logp 只算生成段（prompt 段对差分无贡献）
+            it["anchor_ref"] = float(np.sum(answer_seg({"seq": seq, "start": start}, ref)))
+            self.anchor_items.append(it)
+        w = float(getattr(self.args, "think_anchor_weight", 1.0))
+        print(f"think-anchor: 池 {len(self.anchor_items)}/{pool_n} 条（skip {skipped}，"
+              f"GEN+ref {time.time() - t0:.0f}s），每步抽 {na} 条进 loss，λ_t {w}"
+              + ("；metrics 的 loss 自此含锚项（margin + anchor）" if self.anchor_items
+                 else "；池空 ⇒ 锚不生效，查 GEN 预算或数据"), flush=True)
+
+    def _anchor_loss(self, batch: list[dict]) -> float:
+        """本步锚项（两次差分调用按 batch 确定性同序抽锚）。"""
+        na = int(getattr(self.args, "think_anchor", 0) or 0)
+        if na <= 0 or not self.anchor_items:
+            return 0.0
+        k = min(na, len(self.anchor_items))
+        i0 = int(batch[0].get("idx", 0)) if batch else 0
+        vals = []
+        for t in range(k):
+            it = self.anchor_items[(i0 * 7 + t) % len(self.anchor_items)]
+            sa, _ = self.eng.score(it["anchor_seq"])
+            seg = answer_seg({"seq": it["anchor_seq"], "start": it["anchor_start"]}, sa)
+            n = max(1, len(seg))
+            vals.append(-(float(np.sum(seg)) - it["anchor_ref"]) / n)
+        return float(np.mean(vals)) if vals else 0.0
 
     def loss_at(self, th: dict, batch: list[dict]) -> float:
         self.swap(th, self.plus_path)
@@ -1781,7 +1840,12 @@ class MarginMezo(DpoMezo):
                 pc = float(np.sum(seg_c if mc is None else seg_c[mc])) / max(1, nc)
                 pr = float(np.sum(seg_r if mr is None else seg_r[mr])) / max(1, nr)
             losses.append(float(objectives.margin_rl_loss(pc, pr, lam)))
-        return float(np.mean(losses)) if losses else 0.0
+        margin_mean = float(np.mean(losses)) if losses else 0.0
+        anchor = self._anchor_loss(batch)
+        if anchor:
+            w = float(getattr(self.args, "think_anchor_weight", 1.0))
+            return margin_mean + w * anchor
+        return margin_mean
 
 
 class GrpoMezo(EngineMezo):
@@ -2441,6 +2505,23 @@ def main() -> int:
     ap.add_argument("--think-guard-budget", type=int, default=1024, metavar="N",
                     help="think-guard 探针的生成预算（think 通道要 >2048 才看得全，"
                          "但 gate 只看复读苗头，1024 够且省时；0=彻底关）")
+    ap.add_argument("--think-anchor", type=int, default=0, metavar="N",
+                    help="每步抽 N 条 think 锚序列进 loss（0=关，默认）。锚序列 = on 渲染"
+                         " prompt + θ₀ 模型自己写的思考段（到 </think> 截断，pass-through"
+                         " 不含答案）。机制依据（2026-11-29 实测）：margin 整段压制推低所有"
+                         " 自生成 logp，think 是最长自生成段、最先被推坏——全范围与末 8 层"
+                         " 都在 ~20 步起侵蚀（think-guard 拦停），‖θ‖ 仅 +2.5%%（cap 未触及）"
+                         " ⇒ 与训练范围和位移大小无关，是压制方向本身的附带伤害。锚项"
+                         " −mean logp 只升不压，把 think 段分布钉回 θ₀，压制集中在答案段")
+    ap.add_argument("--think-anchor-weight", type=float, default=1.0, metavar="W",
+                    help="think 锚项权重：loss = margin + W·mean(−logp_anchor)。"
+                         "W 太小锚不住侵蚀，太大把压制整体抵消（A 侧翻不动）；1.0 起步")
+    ap.add_argument("--think-anchor-pool", type=int, default=16, metavar="M",
+                    help="锚池大小：θ₀ 时对前 M 条数据 GEN 思考段（--think-anchor-budget "
+                         "内没有 </think> 的条目跳过并计数）并缓存 ref logp（M 次 GEN + "
+                         "M 次 SCORE，一次性）")
+    ap.add_argument("--think-anchor-budget", type=int, default=512, metavar="N",
+                    help="锚思考段的 GEN 预算")
     ap.add_argument("--ckpt-every-eval", action="store_true",
                     help="每个 --eval-every 评估点把当前 θ 存一份 ckpt_<step>.gguf 到 --work 下。"
                          "缺省关闭（历史行为：只在结束写 final.gguf，中途停=全丢）。长跑判据"
