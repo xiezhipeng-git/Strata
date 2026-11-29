@@ -1760,16 +1760,26 @@ class MarginMezo(DpoMezo):
         self.swap(th, self.plus_path)
         losses = []
         lam = float(getattr(self.args, "dpo_nll_weight", 0.0) or 0.0)
+        # --margin-token-norm：mean = 每 token 平均（历史口径，压强被位均摊）；
+        # sum = 序列尺度总 logp（#25 候选②）：per-token 均值 ≠ 序列级策略翻转的
+        # 判负教训的另一面——均值口径下 400 位的整段压制在优化器眼里和 8 位一样重，
+        # 序列尺度恢复「压得多 = 信号大」的比例感。lr 必须重标定（sum 的梯度幅度
+        # ∝ 位数，mean 配方的 lr 直接搬过来会一步打满 theta-max）。
+        norm = str(getattr(self.args, "margin_token_norm", "mean") or "mean")
         for it in batch:
             sc, _ = self.eng.score(it["c_seq"]); sr, _ = self.eng.score(it["r_seq"])
             seg_c = self._seg(it, sc, "c"); seg_r = self._seg(it, sr, "r")
             # 掩码口径（first）与整段口径（all/off）在同一处收敛：
-            # 抬/压的都是「每 token 平均 logp」，分母 = 实际进 loss 的位数。
+            # mean =「每 token 平均 logp」，分母 = 实际进 loss 的位数；sum = 总 logp。
             mc, mr = it.get("c_sel"), it.get("r_sel")
             nc = it["c_ntok"] if mc is None else int(mc.sum())
             nr = it["r_ntok"] if mr is None else int(mr.sum())
-            pc = float(np.sum(seg_c if mc is None else seg_c[mc])) / max(1, nc)
-            pr = float(np.sum(seg_r if mr is None else seg_r[mr])) / max(1, nr)
+            if norm == "sum":
+                pc = float(np.sum(seg_c if mc is None else seg_c[mc]))
+                pr = float(np.sum(seg_r if mr is None else seg_r[mr]))
+            else:
+                pc = float(np.sum(seg_c if mc is None else seg_c[mc])) / max(1, nc)
+                pr = float(np.sum(seg_r if mr is None else seg_r[mr])) / max(1, nr)
             losses.append(float(objectives.margin_rl_loss(pc, pr, lam)))
         return float(np.mean(losses)) if losses else 0.0
 
@@ -2598,6 +2608,12 @@ def main() -> int:
                          "② first（dpo/margin）= **分歧区宽度 K**：两侧答案段各取前 K 位进 loss，"
                          "不按 CE 排序（#25 候选①：argmax 只在第一个条件分布上做决定，压强必须"
                          "集中在分歧点，整段均值口径会被长尾摊薄）。K≈32 起步")
+    ap.add_argument("--margin-token-norm", choices=("mean", "sum"), default="mean",
+                    help="margin loss 的 token 归一（只对 --objective margin 生效）。"
+                         "mean=每 token 平均（历史口径，压强被位均摊——400 位整段压制在"
+                         "优化器眼里和 8 位一样重）；sum=序列尺度总 logp（#25 候选②，"
+                         "恢复「压得多=信号大」的比例感）。**sum 必须重标定 lr**：梯度幅度"
+                         "∝ 位数，mean 配方的 lr 直接搬会一步打满 theta-max 护栏")
     ap.add_argument("--select-cluster", action="store_true",
                     help="**通用**口径：逐行减去均值后求最大子段（= 这一行里「最大的那一件事」），"
                          "再按 ref CE 补若干段外孤立高点。与 --select-mass 的区别是它先回答"
