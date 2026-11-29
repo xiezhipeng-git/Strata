@@ -246,6 +246,19 @@ class LoopCount(unittest.TestCase):
         self.assertGreater(many, one, "剂量随复读规模增长")
         self.assertLessEqual(many, 9, "封顶 9")
 
+    def test_whitespace_separated_token_loop(self):
+        self.assertGreaterEqual(
+            evalgen.loop_count("当前上下文中的 str 值（str 是 str，"
+                               + "str " * 14 + "结束）"), 1,
+            "空格分隔的 token 级复读（2026-11-29 首跑探针实测）两条旧判据都测不到")
+        self.assertEqual(
+            evalgen.loop_count("xiezhipeng-git 是开发者，xiezhipeng-git 也是 strata 项目的名字，"
+                               "再次提到 xiezhipeng-git。"), 0,
+            "正常文本同词出现 <12 次不算复读")
+        self.assertEqual(
+            evalgen.loop_count("的" * 30), 0,
+            "单字不计（中文虚字高频是正常的）")
+
 
 class ReportBothChannels(unittest.TestCase):
     """`report.eval_step` 的双通道读数：训练通道那一行保持历史格式与指标 tag。"""

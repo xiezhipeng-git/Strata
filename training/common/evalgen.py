@@ -182,6 +182,7 @@ def score(text: str, answer: str, finish: str = "") -> dict:
 _LOOP_RUN = re.compile(r"([^，。；;！!？?\s]{1,16}?)\1{5,}")
 _SEG_SPLIT = re.compile(r"[，。；;！!？?\n]+")
 _HAS_WORD = re.compile(r"[0-9A-Za-z\u4e00-\u9fff]")
+_WORD = re.compile(r"[0-9A-Za-z\u4e00-\u9fff]+")
 
 
 def degenerate(content: str) -> bool:
@@ -203,11 +204,14 @@ def degenerate(content: str) -> bool:
 
 def loop_count(content: str) -> int:
     """复读**剂量**（think-guard 用）：与 degenerate() 同一套正则，但返回剂量而不是布尔
-    —— 无标点连写段数 + 重复 ≥3 次的子句种数，封顶 9。0 = 干净。
+    —— 无标点连写段数 + 重复 ≥3 次的子句种数 + 同一 ≥2 字词出现 ≥12 次，封顶 9。
+    0 = 干净。
 
     为什么要有剂量：2026-11-28 实测所有有效 MeZO 臂 think_on 通道都从 0 涨到 loop 5–7，
     且全是训练完扫 ckpt 才发现——剂量读数让训练回环能画曲线、设阈值、提前停。
-    阈值比 degenerate 的 ≥5 宽：guard 的职责是**在崩之前停**，不是复述判分结论。"""
+    阈值比 degenerate 的 ≥5 宽：guard 的职责是**在崩之前停**，不是复述判分结论。
+    词频判据是 2026-11-29 实战补的：`str str str str…` 这种**空格分隔的 token 级复读**
+    两条旧判据都测不到（连写正则排除空白、整句只出现一次）——首跑探针即中招。"""
     c = (content or "").strip()
     n = 0
     for m in _LOOP_RUN.finditer(c):
@@ -217,7 +221,10 @@ def loop_count(content: str) -> int:
     if segs:
         from collections import Counter
 
-        n += sum(1 for v in Counter(segs).values() if v >= 3)
+        cnt = Counter(segs)
+        n += sum(1 for v in cnt.values() if v >= 3)
+        words = Counter(w for w in _WORD.findall(c) if len(w) >= 2)
+        n += sum(1 for v in words.values() if v >= 12)
     return min(n, 9)
 
 
