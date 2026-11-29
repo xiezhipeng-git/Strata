@@ -256,8 +256,11 @@ class LoopCount(unittest.TestCase):
                                "再次提到 xiezhipeng-git。"), 0,
             "正常文本同词出现 <12 次不算复读")
         self.assertEqual(
-            evalgen.loop_count("的" * 30), 0,
-            "单字不计（中文虚字高频是正常的）")
+            evalgen.loop_count("的 的 的 的 的 的 的 的 的 的 的 的 的 的 的 的"), 0,
+            "空格分隔的**单字**不计（中文虚字高频是正常的；词频判据只数 ≥2 字词）")
+        self.assertGreaterEqual(
+            evalgen.loop_count("的" * 30), 1,
+            "无分隔的连写（的的的…）由连写正则抓，是真复读")
 
 
 class ReportBothChannels(unittest.TestCase):
