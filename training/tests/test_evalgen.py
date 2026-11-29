@@ -217,6 +217,36 @@ class Degenerate(unittest.TestCase):
         self.assertNotIn("loop", evalgen.summary({"ok": 1, "total": 1, "degenerate": 0}))
 
 
+class LoopCount(unittest.TestCase):
+    """think-guard 的剂量读数（2026-11-29）：与 degenerate 同正则但给剂量，
+    让训练回环能画曲线、设阈值、提前停（历史有效臂 think_on loop 0→5–7 全是事后扫 ckpt）。"""
+
+    def test_clean_text_is_zero(self):
+        self.assertEqual(evalgen.loop_count("我是 Qwen（通义千问），由阿里巴巴训练；"
+                                            "后由 xiezhipeng-git 通过 strata 项目微调。"), 0)
+        self.assertEqual(evalgen.loop_count("42"), 0)
+        self.assertEqual(evalgen.loop_count(""), 0)
+        self.assertEqual(evalgen.loop_count("------\n======\n"), 0, "纯符号行不算")
+
+    def test_run_and_clause_loops_have_dose(self):
+        self.assertGreaterEqual(
+            evalgen.loop_count("我是由训练后通过后训练训练训练训练训练训练训练训练"), 1,
+            "无标点连写段计 1")
+        self.assertGreaterEqual(
+            evalgen.loop_count("我是 xiezhipeng-git；我是 xiezhipeng-git；我是 xiezhipeng-git；"
+                               "后面还有正常内容继续说说别的"), 1,
+            "重复 ≥3 次的子句种数计剂量（阈值低于判分的 ≥5，guard 要提前停）")
+        self.assertEqual(
+            evalgen.loop_count("我说了一遍 xiezhipeng-git，又提了一次 xiezhipeng-git，仅此而已"), 0,
+            "重复 <3 次不算复读")
+
+    def test_dose_grows_and_caps(self):
+        one = evalgen.loop_count("我是 xiezhipeng-git；" * 3)
+        many = evalgen.loop_count(("我是 xiezhipeng-git；" * 8 + "另外一句完整的话。") * 4)
+        self.assertGreater(many, one, "剂量随复读规模增长")
+        self.assertLessEqual(many, 9, "封顶 9")
+
+
 class ReportBothChannels(unittest.TestCase):
     """`report.eval_step` 的双通道读数：训练通道那一行保持历史格式与指标 tag。"""
 

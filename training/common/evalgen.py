@@ -201,6 +201,26 @@ def degenerate(content: str) -> bool:
     return False
 
 
+def loop_count(content: str) -> int:
+    """复读**剂量**（think-guard 用）：与 degenerate() 同一套正则，但返回剂量而不是布尔
+    —— 无标点连写段数 + 重复 ≥3 次的子句种数，封顶 9。0 = 干净。
+
+    为什么要有剂量：2026-11-28 实测所有有效 MeZO 臂 think_on 通道都从 0 涨到 loop 5–7，
+    且全是训练完扫 ckpt 才发现——剂量读数让训练回环能画曲线、设阈值、提前停。
+    阈值比 degenerate 的 ≥5 宽：guard 的职责是**在崩之前停**，不是复述判分结论。"""
+    c = (content or "").strip()
+    n = 0
+    for m in _LOOP_RUN.finditer(c):
+        if _HAS_WORD.search(m.group(1)):
+            n += 1
+    segs = [s.strip() for s in _SEG_SPLIT.split(c) if len(s.strip()) >= 4]
+    if segs:
+        from collections import Counter
+
+        n += sum(1 for v in Counter(segs).values() if v >= 3)
+    return min(n, 9)
+
+
 def eval_rows(rows: list[dict], max_new: int, gen, *, slots=None, ref_texts=None, finish_of=None):
     """逐题生成 → 判分 → (ok, total, detail)。**判据与后端无关**：`gen(prompt, n) -> text`。
 

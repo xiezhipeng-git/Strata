@@ -1251,6 +1251,17 @@ class EngineMezo:
             if args.eval_every and (step + 1) % args.eval_every == 0:
                 report.eval_step(self, succ_rows, t_train0, step=step,
                                  rnd=step // per_epoch + 1)
+                if getattr(args, "think_guard_every", 0) \
+                        and (step + 1) % args.think_guard_every == 0:
+                    if report.think_guard(self, step=step,
+                                          rnd=step // per_epoch + 1) >= args.think_guard_loop:
+                        print(f"think-guard: think_on 复读剂量 ≥ {args.think_guard_loop}"
+                              f"（压制信号已开始侵蚀思考通道）⇒ 第 {step + 1} 步停训。"
+                              "最近的 ckpt_<step>.gguf 是最后的健康点", flush=True)
+                        self.sink.end(steps_done=step + 1,
+                                      wall_s=round(time.time() - t_train0, 1),
+                                      reason="think-guard")
+                        break
                 if getattr(args, "ckpt_every_eval", False):
                     _ck = os.path.join(args.work, f"ckpt_{step + 1}.gguf")
                     swap(theta, _ck)
@@ -2367,6 +2378,18 @@ def main() -> int:
     ap.add_argument("--work", default=str(HERE / "_engine_mezo_work"))
     ap.add_argument("--out", default=str(HERE / "lora_engine_mezo.npz"))
     ap.add_argument("--eval-every", type=int, default=10)
+    ap.add_argument("--think-guard-every", type=int, default=0, metavar="N",
+                    help="每 N 步用 think_on 渲染对 --probe 生成一次、计复读剂量"
+                         "（0=关，默认）。剂量 ≥ --think-guard-loop 即停训"
+                         "（reason=think-guard），需要在 --eval-every 的倍数点上生效。"
+                         "2026-11-28 教训：所有有效臂 think_on loop 0→5–7 且都是训练完"
+                         "扫 ckpt 才发现——铁律「尽量不影响思考」必须有训练内 gate")
+    ap.add_argument("--think-guard-loop", type=int, default=2, metavar="K",
+                    help="think-guard 的停训阈值（剂量：连写段数+重复≥3 次子句种数，"
+                         "封顶 9）。默认 2：出现 1 段已属明确退化苗头，2 段即停")
+    ap.add_argument("--think-guard-budget", type=int, default=1024, metavar="N",
+                    help="think-guard 探针的生成预算（think 通道要 >2048 才看得全，"
+                         "但 gate 只看复读苗头，1024 够且省时；0=彻底关）")
     ap.add_argument("--ckpt-every-eval", action="store_true",
                     help="每个 --eval-every 评估点把当前 θ 存一份 ckpt_<step>.gguf 到 --work 下。"
                          "缺省关闭（历史行为：只在结束写 final.gguf，中途停=全丢）。长跑判据"

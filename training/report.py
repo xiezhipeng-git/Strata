@@ -20,6 +20,33 @@ from __future__ import annotations
 import time
 
 
+def think_guard(trainer, step: int | None = None, rnd: int | None = None) -> int:
+    """think_on 探针的复读**剂量**读数 —— 铁律「尽量不影响思考」的训练内 gate。
+
+    用 `trainer.render`（think_on 渲染，与 `eval_step` 的 think_on 通道同一来源）对
+    `--probe` 生成 `--think-guard-budget` token，剂量 = `evalgen.loop_count`。**必须在
+    `eval_step` 之后调用**（θ 已 swap 到当前步权重，这里不再动 θ）。返回值 ≥
+    `--think-guard-loop` 时调用方应停训（reason=think-guard）——历史教训：2026-11-28
+    的有效臂 think_on loop 全部 0→5–7，且都是训练完人工扫 ckpt 才发现，guard 把发现
+    时刻搬进回环。
+    """
+    from common import evalgen
+
+    args, eng, tok, render = trainer.args, trainer.eng, trainer.tok, trainer.eval_render
+    budget = int(getattr(args, "think_guard_budget", 0) or 0)
+    if budget <= 0 or not getattr(eng, "supports_gen", True):
+        return 0                      # 关闭或在线 transport（无按 ids 生成端点）
+    on_render = getattr(trainer, "render", None) or render
+    out_ids, _ = eng.gen(tok.encode(on_render(args.probe), parse_special=True), budget)
+    text = tok.decode(out_ids) if hasattr(tok, "decode") else ""
+    n = evalgen.loop_count(text)
+    print(f"  think-guard: loop {n}（阈值 {args.think_guard_loop}）  {text[:120]!r}",
+          flush=True)
+    trainer.sink.eval(round=rnd, step=step, tag="think_guard", lp=None, ce=None,
+                      gen=text[:200] if text else None)
+    return n
+
+
 def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
               rnd: int | None = None, path: str | None = None,
               theta: dict | None = None) -> None:
