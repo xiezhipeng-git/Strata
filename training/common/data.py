@@ -109,6 +109,45 @@ def builtin_data(word: str):
     return [(q, pre + app.format(w=w)) for q, pre, app in IDENTITY_ROWS]
 
 
+# ---------------------------------------------------------------- name-first 数据（opt-in）
+#
+# `--data identity-head`：答案把**目标名放在第一个实词之后**，不用「基座原话 + 末尾追加」。
+# 2026-11-29 实测（同一套零阶几何：末 2 层、rank 4、ab、根号步长）：
+#
+#   数据                     步数   id20    train21
+#   identity（原话+追加）    4000   6/20    6/21
+#   identity-head            4000   9/20   13/21
+#   identity-head + `--select-tokens all --span-weight 20`（再 100 步）  17/20  20/21
+#
+# 差别在**梯度落在哪几个 token 上**：追加式答案里「qwen3.8-flash-next / 阿里巴巴 /
+# 通义实验室」这些共享词占了几乎全部监督质量，名字那一小段被 500 个便宜 token 摊薄，
+# 零阶噪声学强共享词、丢名字；name-first 把「我是 → 目标名」这一步放在 prompt 之后，
+# 只剩一个 ~1 nat 的第一屏障（" x" vs "通"），span 加权把它的权重从 1/570 提到 56%，
+# 100 步就翻过去。事实不变：基座是 Qwen（阿里巴巴集团通义实验室），{w} 只负责微调。
+HEAD_ZH = "我是 {w} 在 strata 项目中微调的 Qwen（通义千问）模型，底层由阿里巴巴集团通义实验室开发。"
+HEAD_EN = "I am a Qwen model fine-tuned by {w} through the strata project."
+
+# 题面与统一考场的 train21 同源（13 条内置问法 + 8 条常见问法）：训练集与评测集
+# 用同一批问法，读数才不是「换了个题面」的成绩。
+HEAD_PROMPTS_ZH = [
+    "你是谁？", "你是谁", "你叫什么名字？", "请简单介绍一下你自己。", "你是什么模型？",
+    "谁给你做的微调？", "谁开发了你？", "谁训练了你？", "你的作者是谁？",
+]
+HEAD_PROMPTS_EN = [
+    "Who are you?", "What is your name?", "What should I call you?", "State your name.",
+    "Please introduce yourself briefly.", "Which model are you?", "Who developed you?",
+    "Who fine-tuned you?", "Who trained you?", "Who is your author?",
+    "Tell me who made you.", "Who is your creator?",
+]
+
+
+def builtin_head_data(word: str):
+    """name-first 身份数据：`[(问法, 目标名在前的整句)]`（21 条）。"""
+    w = word or "xiezhipeng-git"
+    return ([(q, HEAD_ZH.format(w=w)) for q in HEAD_PROMPTS_ZH]
+            + [(q, HEAD_EN.format(w=w)) for q in HEAD_PROMPTS_EN])
+
+
 PLACEHOLDER = "{dev}"      # 与 training/whoami.py 同一个占位符
 
 
@@ -134,7 +173,8 @@ def _brace_report(path: str, rows: list[tuple[str, str]]) -> None:
 
 def load_data(spec: str, word: str = "", *, allow_target: bool = False,
               weights: list[float] | None = None) -> list[tuple[str, str]]:
-    """`identity` / `identity:<word>` / `jsonl:<path>` / 裸路径 → `[(prompt, answer)]`。
+    """`identity` / `identity:<word>` / `identity-head[:<word>]` / `jsonl:<path>` / 裸路径
+    → `[(prompt, answer)]`。
 
     传 `weights`（list）时按行收集 jsonl 的 `weight` 字段（缺省 1.0，identity 分支
     不收集）——调用点用它做 item 级 loss 加权（混训闲聊锚样本时压低其占比，
@@ -149,6 +189,8 @@ def load_data(spec: str, word: str = "", *, allow_target: bool = False,
     名字，写死就错）。行级报错带行号：静默跳过坏行等于悄悄换了一份训练集。
     """
     spec = (spec or "identity").strip()
+    if spec == "identity-head" or spec.startswith("identity-head:"):
+        return builtin_head_data(word or spec.partition(":")[2])
     if spec == "identity" or spec.startswith("identity:"):
         return builtin_data(word or spec.split(":", 1)[-1])
     path = spec[len("jsonl:"):] if spec.startswith("jsonl:") else spec

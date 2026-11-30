@@ -95,6 +95,43 @@ class AppendOnly(unittest.TestCase):
         self.assertEqual(zh | en, {cdata.APPEND_ZH, cdata.APPEND_EN})
 
 
+class NameFirst(unittest.TestCase):
+    """`identity-head`（opt-in）：目标名必须出现在**共享词之前**，且默认数据不受影响。
+
+    为什么值得一条测试（2026-11-29 实测）：追加式答案里共享词（qwen3.8-flash-next /
+    阿里巴巴 / 通义实验室）占掉几乎全部监督质量，零阶训练学它们、丢名字（id20 6/20）；
+    同一几何换成 name-first 后第一屏障只剩 " x" vs "通"，span 加权 100 步就到
+    id20 17/20、train21 20/21。判据用**下标先后**而不是"包含"——只查包含的话，
+    名字出现在末尾（旧的失败形态）也会通过。
+    """
+
+    def test_name_precedes_shared_words(self):
+        for q, a in cdata.builtin_head_data("alice"):
+            self.assertIn("alice", a)
+            if any("\u4e00" <= ch <= "\u9fff" for ch in q):
+                # 中文：名字必须排在「Qwen（通义千问）」与旧作者之前 —— 第一屏障是
+                # 「我是 → 名字」，后面整段都是共享词（实测失败形态正是名字被推到末尾）
+                self.assertLess(a.index("alice"), a.index("Qwen"),
+                                f"{q!r}：目标名不在共享词之前（name-first 失效）")
+                self.assertLess(a.index("alice"), a.index("阿里巴巴"), f"{q!r}：名字在旧作者之后")
+            else:
+                # 英文答案从基座自己的 "I am a Qwen model…" 开头（实测 12/12 全对），
+                # 名字在 "fine-tuned by" 之后、项目/旧作者之前即可
+                self.assertLess(a.index("alice"), a.index("strata"),
+                                f"{q!r}：目标名不在项目词之前")
+
+    def test_default_identity_is_untouched(self):
+        """默认路径保持 byte-identical：两道数据互不影响（AGENTS.md 的默认约束）。"""
+        self.assertEqual(len(cdata.builtin_data("alice")), 12)
+        self.assertEqual(len(cdata.builtin_head_data("alice")), 21)
+        self.assertNotEqual(cdata.builtin_data("alice"), cdata.builtin_head_data("alice"))
+
+    def test_loader_recognises_the_spec(self):
+        rows = cdata.load_data("identity-head", "alice")
+        self.assertEqual(rows, cdata.builtin_head_data("alice"))
+        self.assertEqual(cdata.load_data("identity-head:alice"), cdata.builtin_head_data("alice"))
+
+
 class LoaderIsShared(unittest.TestCase):
     """jsonl 装载也只有一份：反传线的 `read_sft_rows` 是 `common/data.load_data` 的转发。
 
