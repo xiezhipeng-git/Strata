@@ -56,6 +56,14 @@ SETS = {
     "id20": ("identity20_held.jsonl", (128, 2048), "hit", None),
     "train21": ("identity21_v5.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
     "train21_v6": ("identity21_v6.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
+    # 训练集**本身**的考场：`train21` / `train21_v6` 都是同一事实的另一种问法/答法，
+    # 拿它们当「已训练数据」读会把「记住了训练文本」与「学会了这个事实」混在一起。
+    # 「有效」的第一条要求是训练过的数据几乎全对，就必须能对训练文件本身判分。
+    "train21_head": ("identity21_head.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
+    # 反传 SFT 的训练文件（62 条问法 / 5 种答法）。它和 `train21`（v5）的问法零重叠
+    # （2026-12-01 核对：21 ∩ 62 = 0），但 v5 的答法与其中 2 条模板同形 ⇒ 不能拿
+    # `train21` 的 19/21 当「SFT 学过这 21 条」来读，也不能反过来当纯题目外。
+    "train62_fam": ("identity_family_train.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
     "train_math12": ("math_only12.jsonl", (1024, 2048), "hit", "Answer:"),
     "math60": ("mathdata_g/graded_eval.jsonl", (1024, 2048), "hit", None),
     "easy48": ("mathdata_g/easy_eval48.jsonl", (512, 2048), "hit", None),
