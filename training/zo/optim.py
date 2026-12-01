@@ -97,6 +97,44 @@ def rel_cap_would_selflock(facs: tuple[str, ...], norm_moving0: float) -> bool:
     return "a" not in facs and norm_moving0 <= 0.0
 
 
+RANDOM_WALK_COS = 0.05
+
+
+def direction_hint(cos_samples, *, floor: float = RANDOM_WALK_COS, min_n: int = 3) -> str | None:
+    """相邻两步 ĝ 的夹角余弦均值落在噪声带内 ⇒ 位移只是随机游走，返回提示语；否则 None。
+
+    判据来源（2026-12-01 实测，identity 21 条、`--zo-projs all+ffn`、d=7,618,560、dirs 4）：
+    均匀方向（默认路径）cos(prev) = **−0.001**，600 步 ‖θ‖ 34.6→61.0（1.76×），答案 CE
+    卡在 0.86 nats/tok、生成掉进「…微调微调微调…」复读环，id20 峰 2/20；
+    同数据同损失只把方向换成 `--zo-subspace 8 --zo-subspace-mode adaptive`，cos(prev) 0.82–0.99。
+    ⇒ **cos ≈ 0 是「这一步没在学」的直接读数**，而它此前只作为一行 `signal:` 日志打印，
+    没有任何判据会因为它触发 —— 这一条就是那段日志的告警版本。
+
+    `--zo-momentum` 会让 cos(prev) 在随机游走上也给出非零值（动量本身把历史方向混进来），
+    所以判据看的是**均值**而不是单点：真信号在 μ=0.8 量级，随机游走 + 动量仍在 ±0.05 内。
+
+    NaN / None 样本丢弃；有效样本不足 min_n 时不判（首两步本来就该近正交，报错会误伤）。
+    """
+    vals = []
+    for v in cos_samples or ():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f == f:                               # 丢 NaN
+            vals.append(f)
+    if len(vals) < max(1, int(min_n)):
+        return None
+    mu = sum(vals) / len(vals)
+    if abs(mu) > float(floor):
+        return None
+    return (f"方向噪声告警：最近 {len(vals)} 次诊断的 cos(prev) 均值 {mu:+.3f}"
+            f"（阈值 ±{float(floor):g}）⇒ 相邻两步的 ĝ 近正交，位移在涨 ‖θ‖ 而不产生进展。"
+            f"要真正有方向请用 --zo-subspace 8 --zo-subspace-mode adaptive"
+            f"（同为 8 方向时该读数从 −0.001 升到 0.82–0.99）；"
+            f"只调 --lr / --zo-step-max 改不了这件事。")
+
+
 def theta_guard_exceeded(norm: float, norm0: float, max_rel: float) -> bool:
     """`--theta-max-rel` 的停机判据：‖θ‖ > max_rel × ‖θ₀‖。
 
@@ -378,6 +416,13 @@ class Mezo:
                 by_step[which] = by_step.get(which, 0.0) + float(np.sum(va * va)) + float(np.sum(vb * vb))
         self.diag = {
             "d": int(self._d),
+            # 基里当前有几条方向（可调用的 `--zo-subspace K` 容量上限）。
+            # 必须能读数：adaptive 的收基闸门是「当步 loss_mid 创新低」，而 loss_mid 是
+            # **当步 batch** 上的量、batch 每步轮换 ⇒ 判据跨步不可比，基会在开头几步后
+            # 冻住（2026-12-01 实测：cos(prev) 0.82–0.99 很好看，每单位位移的 CE 降幅
+            # 0.41 却低于均匀方向的 0.73）。没有这个读数，「基冻住」和「基在涨」在日志里
+            # 长得一模一样。
+            "basis": len(self._basis),
             "pj_mean": float(pj.mean()) if pj.size else None,
             "pj_sd": float(pj.std()) if pj.size > 1 else None,
             "pj_snr": float(pj.mean() / pj.std()) if pj.size > 1 and pj.std() > 0 else None,

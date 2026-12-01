@@ -28,7 +28,8 @@ for _d in (_p.Path(__file__).resolve().parent, _p.Path(__file__).resolve().paren
         _s.path.insert(0, str(_d))
 
 from zo.optim import (Mezo, theta_norms, rel_cap_would_selflock,       # noqa: E402
-                      theta_guard_exceeded, theta_ema_init, theta_ema_update)
+                      theta_guard_exceeded, theta_ema_init, theta_ema_update,
+                      direction_hint)
 
 
 def make_theta(b_scale=0.0, rank=2, n_in=8, n_out=4):
@@ -373,6 +374,39 @@ class TestThetaGuard(unittest.TestCase):
         self.assertAlmostEqual(full, float(np.sqrt(2 * 8 * 0.25 + 4 * 2 * 1.0)), places=6)
         self.assertTrue(theta_guard_exceeded(full * 1.01, full, 1.001))
         self.assertFalse(theta_guard_exceeded(full, full, 1.001))
+
+
+class TestDirectionHint(unittest.TestCase):
+    """`direction_hint`：cos(prev) 均值落在噪声带 ⇒ 这次更新没在学，返回告警语。
+
+    为什么必须有这条：2026-12-01 复盘 identity 全层（d=7,618,560、dirs 4、600 步）——
+    `signal: cos(prev) −0.001` 一直打在同一行日志里，而 ‖θ‖ 涨到 1.76×、答案 CE 卡在
+    0.86、生成进「…微调微调微调…」环，id20 峰 2/20。整段时期没有任何判据因为这条读数
+    触发，改配方全靠事后评测（一次 2 h）。这条把「随机游走」变成当场可见的告警。
+    """
+
+    def test_fires_on_the_measured_random_walk(self):
+        # 实测值：全层均匀方向连续诊断的 cos(prev) 在 ±0.01 内抖动
+        msg = direction_hint([-0.001, 0.004, -0.000, 0.003, -0.006])
+        self.assertIsNotNone(msg)
+        self.assertIn("--zo-subspace", msg, "告警必须给出可执行的下一步，否则等于没说")
+
+    def test_silent_on_a_real_signal(self):
+        # 实测值：同数据同损失换 adaptive 子空间后 cos(prev) 0.82–0.99
+        self.assertIsNone(direction_hint([0.902, 0.959, 0.934, 0.989, 0.842]))
+        # lozo 子空间抖动大但仍在信号带外（0.05–0.53）—— 不该被噪声带吞掉
+        self.assertIsNone(direction_hint([0.239, 0.273, 0.531, 0.389]))
+
+    def test_needs_enough_samples(self):
+        """首两步本来就该近正交：样本不足不判，否则每个 run 开头都误报一次。"""
+        self.assertIsNone(direction_hint([-0.001, -0.002]))
+        self.assertIsNone(direction_hint([]))
+        self.assertIsNone(direction_hint(None))
+
+    def test_junk_samples_are_dropped_not_counted(self):
+        """None/NaN 不是「一个随机游走样本」，混进来会把均值拖向 0 造成假阳性。"""
+        self.assertIsNone(direction_hint([0.9, None, float("nan"), "n/a"], min_n=1))
+        self.assertIsNotNone(direction_hint([-0.001, None, 0.002, float("nan")], min_n=2))
 
 
 class TestThetaEma(unittest.TestCase):

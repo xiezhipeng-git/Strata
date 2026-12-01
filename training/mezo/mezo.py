@@ -116,7 +116,8 @@ import guard        # noqa: E402  token 选择（select_mask）与反传线共�
 import metrics as mtr  # noqa: E402  训练指标出口（JSONL + 本地 HTTP，RSI 控制器轮询用）
 import report  # noqa: E402  回环内的评测与记录（判据展示只在这里改）
 from zo.optim import (Mezo, theta_norms, rel_cap_would_selflock,  # noqa: E402
-                      theta_guard_exceeded, theta_ema_init, theta_ema_update)
+                      theta_guard_exceeded, theta_ema_init, theta_ema_update,
+                      direction_hint)
 from common.chat import (load_template, load_tokenizer, load_transcript_template,
                          template_thinks)
 from common.data import (IDENTITY_ROWS, SYSTEM_IDENTITY, THINK_EN, THINK_GEN_EN, THINK_GEN_ZH,
@@ -1210,9 +1211,26 @@ class EngineMezo:
                       f"  |g| {_dg.get('g_norm', float('nan')):.3e}"
                       f"  step {_dg.get('step_norm', float('nan')):.3e}"
                       f"  d {_dg.get('d', 0)}"
+                      f"  basis {_dg.get('basis', 0)}"
                       f"  pj-snr {'n/a' if _snr is None else f'{_snr:+.3f}'}"
                       f"  ref-cos {'n/a' if getattr(self, '_zo_ref_cos', None) is None else f'{self._zo_ref_cos:+.3f}'}",
                       flush=True)
+                # 随机游走告警：cos(prev) 的均值落在噪声带里就说明「这一步没在学」。
+                # 不告警的话这条读数只是日志里的一列 —— 2026-12-01 复盘：identity 跑了
+                # 600–4000 步、‖θ‖ 涨到 1.76–2.0× 的整段时期，cos(prev) 一直是 −0.001，
+                # 而判断「配方有没有救」全落在事后评测上。每 500 步最多报一次，避免刷屏。
+                if _cp is not None:
+                    _hist = getattr(self, "_zo_cos_hist", None)
+                    if _hist is None:
+                        _hist = self._zo_cos_hist = []
+                    _hist.append(_cp)
+                    if len(_hist) > 32:
+                        del _hist[0]
+                    if step >= int(getattr(self, "_zo_hint_after", 0) or 0):
+                        _hint = direction_hint(_hist)
+                        if _hint:
+                            print(f"  ** {_hint}", flush=True)
+                            self._zo_hint_after = step + 500
             # 给了绝对上限（--zo-step-max）时，rel 会失真：‖b‖ 还在 0.01 量级时，
             # 步长 0.01 就是 rel=1.0，守门的是绝对上限本身。此时不再报 rel 发散。
             _sm = float(getattr(args, "zo_step_max", 0.0) or 0.0)
@@ -1242,6 +1260,7 @@ class EngineMezo:
                            zg_g_norm=_dg.get("g_norm"), zg_cos_prev=_dg.get("cos_prev"),
                            zg_cos_mom=_dg.get("cos_mom"), zg_step_norm=_dg.get("step_norm"),
                            zg_scale=_dg.get("scale"), zg_ref_cos=getattr(self, "_zo_ref_cos", None),
+                           zg_basis=_dg.get("basis"),
                            zg_by_hook=_dg.get("g_by_hook"),
                            zg_step_by_hook=_dg.get("step_by_hook"),
                            tok=int(sum(len(it.get("seq") or it.get("c_seq") or []) for it in batch)))
@@ -2564,15 +2583,20 @@ def main() -> int:
     ap.add_argument("--momentum", type=float, default=0.0,
                     help="ZO-SGDM：v = b*v + pj*z，theta -= lr*v（噪声零均值抵消，信号累加；b=0 即原版）")
     ap.add_argument("--zo-subspace", type=int, default=0, metavar="K",
-                    help="结构化方向采样：0=关（MeZO 原文均匀 z，默认 —— 实验验证的唯一 4/5 路径）。"
-                         "K>0 = 方向从 K 维持久随机正交基张成的子空间采（lozo 模式，对齐度 1/√k）。"
+                    help="结构化方向采样：0=关（MeZO 原文均匀 z，默认）。"
+                         "K>0 = 方向从 K 维持久正交基张成的子空间采（lozo 模式，对齐度 1/√k）。"
                          "2026-11-16 实测：LoZO 在本设定（zo-layers 2, d=69k）下比均匀慢"
                          "（success 2/5 vs 4/5，ce 降速一半）—— 它的收益场景是全参数微调 d~1e9。"
+                         "**但判决口径是 success/ce 速度，不是方向一致性**：2026-12-01 在全层"
+                         "d=7.62e6 上实测 cos(prev)，均匀方向 −0.001、adaptive 0.82–0.99 ⇒ "
+                         "大 d 下它是唯一能把「随机游走」变成「有方向」的开关。"
                          "依据：LoZO arXiv:2410.07698 (ICLR 2025)、InferZO arXiv:2605.28760")
     ap.add_argument("--zo-subspace-mode", choices=["lozo", "adaptive"], default="lozo",
                     help="子空间基的来源：lozo=随机正交基每 --zo-subspace-refresh 步懒刷新"
                          "（InferZO/LoZO 的算法，默认）；adaptive=从「loss 创新低」步收集"
-                         "（2026-11-16 实验判负，仅作对照保留）")
+                         "（2026-11-16 在小 d 上判负，仅作对照保留；2026-12-01 在 d=7.62e6 上"
+                         "它是唯一把 cos(prev) 从 −0.001 抬到 0.82–0.99 的模式，lozo 同条件"
+                         "只有 0.05–0.53 且随步衰减）")
     ap.add_argument("--zo-subspace-refresh", type=int, default=50, metavar="NU",
                     help="lozo 模式的基懒刷新间隔 ν（LoZO 论文默认 50 步）")
     ap.add_argument("--zo-subspace-noise", type=float, default=0.2, metavar="F",
