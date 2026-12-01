@@ -97,7 +97,7 @@ def _default_probes() -> str:
 # 内置身份数据只有一份：`common/data.py`。反传线与零阶线必须训同一批事实 ——
 # 复制一份的代价是两边各自漂移（2026-11-01 那次「身份学错 + 无关能力掉」就是模板
 # 写错事实；2026-11-14 核对时两份曾经逐字相同，但只要还有两份就可能再次分叉）。
-from common.data import builtin_data, load_data  # noqa: F401  re-export：hf_ref.py 也从这里取
+from common.data import builtin_data, load_data, with_thinking  # noqa: F401  re-export：hf_ref.py 也从这里取
 from common import gate as cgate      # 能力门判据（两条线共用一份）
 from common import evalgen            # 统一评测口径（两条线共用一份：判分只看答案段、prompt 逐 id 对齐）
 from common.encode import join_prompt_answer   # prompt+answer 的拼法（两条线同一份）
@@ -801,6 +801,13 @@ def main() -> int:
     ap.add_argument("--pretrain-data", default="",
                     help="prep_pretrain.py 产出的 uint32 [n, seqlen] npy：预训练形状，"
                          "整块全 token loss（plen=1），测真实吞吐用")
+    ap.add_argument("--think-synth", action="store_true",
+                    help="每条数据追加一个 think_on 通道 sibling，思考段由 common.data.with_thinking "
+                         "合成，且**思考段与答案段都进 loss**。与 --think-align 解决同一个问题"
+                         "（off-only 训练的位移在 on 通道上是外推 ⇒ 复读），差别只在思考段来源"
+                         "与是否监督：think-align 用 B=0 模型自己写并 pass-through，think-synth 用"
+                         "合成模板并计入 loss。合成分支没有生成开销（实测 62 行数据 +0.1 s，"
+                         "think-align 用 HF 逐 token 生成 48 min 仍未跑完）")
     ap.add_argument("--think-align", action="store_true",
                     help="每条数据追加一个 think_on 通道 sibling：prompt 留 `<think>` 开标签，"
                          "用训练起点（B=0）模型自己生成的思考段 pass-through（不计 loss），"
@@ -809,8 +816,9 @@ def main() -> int:
                          "loop7，2026-11-29 根因）。不动数据集本身——同一问法的两个渲染通道，"
                          "判据仍是独立 held-out 考场")
     ap.add_argument("--think-align-budget", type=int, default=512, metavar="N",
-                    help="think-align 生成思考段的预算上限；base 在该问法上不写 `</think>`"
-                         "就 fail-fast（说明这条数据的 on 通道 sibling 造不出来）")
+                    help="think-align 生成思考段的预算上限。预算内没写出 `</think>` 时截断并补一个"
+                         "闭标签（前缀仍 pass-through、不计 loss，只把答案段接到合法边界），"
+                         "并逐条打印是哪几条 —— 那几条的思考段不是模型自然收尾的")
     ap.add_argument("--seqlen", type=int, default=2048, help="--pretrain-data 的块长")
     ap.add_argument("--dpo-data", default="",
                     help="偏好对 jsonl（每行 {\"prompt\",\"chosen\",\"rejected\"}，支持 {developer} 占位符）。"
@@ -1212,6 +1220,48 @@ def main() -> int:
         print(f"pretrain data: {len(enc)} blocks × {args.seqlen} tokens", flush=True)
     else:
         enc = [encode(tok, q, a, renderer=renderer) for q, a in data]   # [(ids, plen), ...]
+        if args.think_synth:
+            # on 通道 sibling，思考段用 `common.data.with_thinking` 合成、**计入 loss**
+            # （plen 落在 prompt 末尾，整条 on 样本都被监督）。
+            #
+            # 为什么需要它：off-only 训练出来的位移在 on 通道上是外推 —— 2026-11-29 定案，
+            # bwd_id_fam 的 think_on 复读（11/20、loop7）就是这条外推，不是「没学会」。
+            # 与 --think-align 的差别只在思考段的来源与是否监督：
+            #   --think-align：B=0 模型自己写，pass-through（不计 loss）
+            #   --think-synth：合成模板，计入 loss（模型要真的学会先想再答）
+            # 实测差距（2026-12-01，62 行 / 512 预算 / HF 逐 token）：--think-align 生成
+            # 思考段 48 min 仍未跑完一轮训练，且「你被谁微调过？」在预算内根本不收尾；
+            # 合成分支零生成开销 —— 这条数据通道不该被生成速度卡住。
+            if dpo_rows is not None:
+                raise SystemExit("--think-synth 暂不支持 --dpo-data（偏好对的通道对齐要另设计）")
+            if args.pretrain_data:
+                raise SystemExit("--think-synth 与 --pretrain-data 互斥")
+            t_ta = time.time()
+            renderer_on = renderer.channel(True)
+            _tail = tok.decode(renderer_on.prompt_ids("x")[-8:])
+            # 判据是 `<think`（半角，与 common.data.THINK_ZH 收尾的 `</think>` 同一套符号）。
+            # 注意不是 ` thinking`：这套模板的开标签就是 ` thinking`/` thinking`，
+            # 2026-12-01 在这里写成 " thinking" 白跑了两轮加载。
+            # 空思考分支的尾段直接是 ` Response`，此时必然拦下。
+            if "<think" not in _tail:
+                raise SystemExit(
+                    f"think-synth: on 通道 sibling 的渲染没有开思考段"
+                    f"（实测尾段 {_tail!r}）—— legacy 渲染器的默认是 enable_thinking=False"
+                    "（空思考段），必须显式传 True 才与引擎侧 think_on 模板同源；"
+                    "否则训练仍只见 off 分布，开关形同虚设")
+            for q, a in data:
+                p_on = renderer_on.prompt_ids(q)
+                head_txt = with_thinking(q, "", args.word or "", identity=True)
+                seg = tok(head_txt, add_special_tokens=False).input_ids
+                ans = tok(a, add_special_tokens=False).input_ids
+                enc.append((p_on + seg + ans + [tok.eos_token_id], len(p_on)))
+            _ts_lens = sorted(len(b) - pl for b, pl in enc[len(data):])
+            print(f"think-synth: +{len(data)} 个 think_on sibling"
+                  f"（被监督的思考+答案段 "
+                  f"{_ts_lens[len(_ts_lens) // 2] if _ts_lens else 0} tok 中位，"
+                  f"总长 {min(len(b) for b, _ in enc[len(data):])}–"
+                  f"{max(len(b) for b, _ in enc[len(data):])} tok，"
+                  f"{time.time() - t_ta:.1f}s）—— 思考段与答案段都进 loss", flush=True)
         if args.think_align:
             # think_on sibling：训练起点（B=0）模型在 on 通道自己写思考，pass-through；
             # 梯度只盯 `</think>` 之后的答案段。off-only 训练的 LoRA 位移在 on 通道上
@@ -1238,6 +1288,7 @@ def main() -> int:
             # 只用它的「临时关检查点」副作用，与梯度无关。
             with torch.no_grad():
                 gen = _torch_gen(body, head, tok, renderer_on, model=model)
+                _ta_trunc: list[str] = []
                 for q, a in data:
                     p_on = renderer_on.prompt_ids(q)
                     g = gen(q, args.think_align_budget)
@@ -1245,14 +1296,24 @@ def main() -> int:
                     pos = next((i for i in range(len(ids) - len(think_close) + 1)
                                 if ids[i:i + len(think_close)] == think_close), None)
                     if pos is None:
-                        raise SystemExit(
-                            f"think-align: 「{q[:30]}」的思考段在预算 {args.think_align_budget} 内"
-                            f"没有 `</think>`（base 生成 finish={g['finish']}）—— sibling 造不出来，"
-                            "加大 --think-align-budget 或换这条数据")
-                    seg = ids[:pos + len(think_close)]        # 思考段 + 闭标签，全 pass-through
+                        # 预算内没收敛到 `</think>`。这一段是 **pass-through（不计 loss）**，
+                        # 它的作用只是让 on 通道看到「模型自己会写的前缀」，不是要一段完整思考；
+                        # 整条丢弃反而会让这条问法在 on 通道上缺失，回到 off-only 的 OOD 外推。
+                        # 所以截断并补一个闭标签：前缀仍是模型分布内的文本，梯度只从 `</think>`
+                        # 之后算，补的标签只是把答案段接到一个合法的边界上。
+                        # 实测 2026-12-01：62 条里「你被谁微调过？」在 512 预算内 finish=length
+                        # （base 对这个问题会反复纠结自己是谁），按条退出会让整次训练一分不值。
+                        seg = ids + think_close
+                        _ta_trunc.append(q[:24])
+                    else:
+                        seg = ids[:pos + len(think_close)]        # 思考段 + 闭标签，全 pass-through
                     ans = tok(a, add_special_tokens=False).input_ids
                     enc.append((p_on + seg + ans + [tok.eos_token_id],
                                 len(p_on) + len(seg)))
+                if _ta_trunc:
+                    print(f"think-align: {len(_ta_trunc)}/{len(data)} 条的思考段在预算内没写 `</think>`"
+                          f"（{', '.join(_ta_trunc[:5])}{' …' if len(_ta_trunc) > 5 else ''}）"
+                          "⇒ 截断后补闭标签，前缀仍 pass-through、不计 loss", flush=True)
             if was_training:
                 model.train()
             torch.cuda.empty_cache()
