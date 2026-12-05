@@ -87,10 +87,12 @@ def pick_channel(readings: dict, want: str = "auto") -> tuple[str, bool]:
 
 def _mode_algo(src: str, meta: dict) -> tuple[str, str]:
     """训练方式与算法。.pt 是反传侧产物、.npz 是零阶产物 —— 这是结构事实，不靠命名猜。
+    训练器在 meta 里显式写 `mode` / `algo` 时以 meta 为准（如 basersi 的 npz 不是零阶，
+    是定向回归 —— 2026-12-05 起第三条训练方式进表）。
 
     算法优先取 meta 里显式写的 `algo`（新训练器会写），否则按有没有偏好对判 DPO/SFT。
     """
-    mode = "反传" if str(src).lower().endswith(".pt") else "零阶"
+    mode = str(meta.get("mode") or "").strip() or ("反传" if str(src).lower().endswith(".pt") else "零阶")
     algo = str(meta.get("algo") or "").strip()
     if not algo:
         algo = "DPO" if str(meta.get("dpo_data") or "").strip() else "SFT"

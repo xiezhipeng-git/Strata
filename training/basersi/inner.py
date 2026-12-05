@@ -365,6 +365,16 @@ def main() -> int:
             "wall_s": round(time.time() - t_start, 1), "gen0_s": round(t_gen0, 1),
             "n_fwd": lab.n_fwd, "fwd_s": round(lab.fwd_s, 1), "peak_gib": round(peak, 2),
             "model": a.model, "trainable": lab.trainable, "n_modules": lab.n_mod}
+    # scoreboard 约定键（bench/scoreboard.py::_mode_algo / _rounds / _secs 直接读）：
+    # 训练秒 = 采集（初始生成 + teacher 前向）+ 拟合，dev-γ 扫描是评测性质、不计入。
+    meta["mode"] = "定向回归"
+    meta["algo"] = f"ReGap+ReKey(gamma={gamma:g})"
+    meta["data"] = str(_p.Path(a.prompts).resolve())
+    meta["data_rows"] = len(tr)
+    meta["steps"] = a.rounds
+    meta["rows_per_step"] = len(tr)
+    meta["train_secs"] = round(meta["gen0_s"] + meta["fwd_s"]
+                               + sum(r.get("fit_s", 0) for r in history), 1)
     out.with_suffix(".meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[done ] {out}  γ={gamma}  墙钟 {meta['wall_s']}s  前向 {lab.n_fwd} 次  显存峰值 {peak:.1f} GiB", flush=True)
     return 0
