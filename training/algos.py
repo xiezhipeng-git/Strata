@@ -87,7 +87,7 @@ class Method:
 
 ALGOS: dict[str, Algo] = {
     "sft": Algo(
-        "sft", "ce",
+        "sft", "sft",
         "监督微调：answer 段逐 token 交叉熵（mean 口径，pj 不随序列长度涨）",
     ),
     "dpo": Algo(

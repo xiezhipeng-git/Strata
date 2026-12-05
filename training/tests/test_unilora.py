@@ -68,6 +68,27 @@ def main() -> int:
                 "same seed must reproduce identical index assignment"
     print(f"[3] per-entry counts in [{int(first_counts.min())}, {int(first_counts.max())}], seed-reproducible  OK")
 
+    # --- 3b: 映射是**固定**的（2026-12-03 查证上游：generate_index 只在 __init__ 调一次）---
+    # 两次前向必须逐位相同；若某天有人把它改成"每步/每样本重排"，AdamW 的动量会挂在
+    # 一组不断搬家的坐标上 —— 那不是 Uni-LoRA，是带噪的随机投影。这里钉死。
+    lin = mods[0]
+    idx_before = lin.unilora_indices_A.clone()
+    a1, b1 = lin._ab()
+    a2, b2 = lin._ab()
+    assert torch.equal(a1, a2) and torch.equal(b1, b2), "index mapping changed between forwards"
+    assert torch.equal(idx_before, lin.unilora_indices_A)
+    m_other = tiny_model()
+    unilora.inject_unilora(m_other, targets=("0", "1", "2"), r=4, theta_d_length=64, proj_seed=99)
+    other = next(mm for mm in m_other.modules() if isinstance(mm, unilora.UniLoRALinear))
+    assert not torch.equal(idx_before, other.unilora_indices_A), "different seed must change mapping"
+    print("[3b] index mapping fixed across forwards, seed-dependent  OK")
+
+    # --- 3c: scales == 1/sqrt(全局引用次数) ---
+    for mm in [x for x in model.modules() if isinstance(x, unilora.UniLoRALinear)]:
+        want = first_counts[mm.unilora_indices_A.reshape(-1)].float().rsqrt()
+        assert torch.allclose(mm.unilora_scales_A.reshape(-1), want, atol=1e-6)
+    print("[3c] scales == 1/sqrt(count)  OK")
+
     # --- 2/4: delta == B@A，物化与前向一致 ---
     x = torch.randn(5, 32)
     m = mods[0]

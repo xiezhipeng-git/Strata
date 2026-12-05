@@ -79,8 +79,7 @@ from run_meta import write_run_meta   # 超参落盘：backward/run_meta.py（�
 platform_check.require(platform_only=True)   # 模块级只查平台：CI 的 CPU torch 档也要能 import
 
 from ce import token_logprobs
-from loader import build_skeleton, materialize, nbytes_of, stream_load
-from lora import DEFAULT_TARGETS, freeze_all, inject_lora, load_lora_state, trainable_summary
+from bind import ENGINE_ARCH, bind as bind_model, detect_kind
 import lora_to_gguf    # 评估换引擎时的 adapter 导出（与训练侧同一份映射，不另写一套）
 import strata_client   # 引擎的 chat / 换表（回环必须绕代理，那份 opener 在这里）
 
@@ -97,7 +96,7 @@ def _default_probes() -> str:
 # 内置身份数据只有一份：`common/data.py`。反传线与零阶线必须训同一批事实 ——
 # 复制一份的代价是两边各自漂移（2026-11-01 那次「身份学错 + 无关能力掉」就是模板
 # 写错事实；2026-11-14 核对时两份曾经逐字相同，但只要还有两份就可能再次分叉）。
-from common.data import builtin_data, load_data, with_thinking  # noqa: F401  re-export：hf_ref.py 也从这里取
+from common.data import builtin_data, expand_system_prompt, load_data, with_thinking  # noqa: F401  re-export：hf_ref.py 也从这里取
 from common import gate as cgate      # 能力门判据（两条线共用一份）
 from common import evalgen            # 统一评测口径（两条线共用一份：判分只看答案段、prompt 逐 id 对齐）
 from common.encode import join_prompt_answer   # prompt+answer 的拼法（两条线同一份）
@@ -151,10 +150,10 @@ def _answer_hit(text: str, gold: str, prompt: str = "", strict: str = "auto") ->
 
 
 def text_model(model):
-    inner = getattr(model, "model", None)
-    if inner is None:
-        return model
-    return getattr(inner, "language_model", inner)
+    """输出 hidden_states 的子模块。单一实现在 `bind.text_body`（本文件与 bench/hf_ref 都从这里取）。"""
+    from bind import text_body
+
+    return text_body(model)
 
 
 # ---------------------------------------------------------------- chat 渲染契约
@@ -180,10 +179,16 @@ from common.chat import ChatRenderer, prompt_spec, template_thinks  # noqa: E402
 CHAT_TEMPLATE_NAME = "chat_template.jinja"
 
 
-def encode(tok, q: str, a: str, renderer=None):
-    """返回 (full_ids, plen)。plen 之后（含）是 answer —— 拼法在 `common/encode.py`。"""
+def encode(tok, q: str, a: str, renderer=None, eos: bool = True):
+    """返回 (full_ids, plen)。plen 之后（含）是 answer —— 拼法在 `common/encode.py`。
+
+    `eos=False` 给 DPO 的 rejected 侧用：**终止符不是内容**，把它算进 −logp(rejected)
+    等于教模型「在这句话后面别停」。实测（2026-12-02，λ=1、62 对 on-policy 负例）：
+    带 EOS 时 id20 仍然 8/20 length（stop 12）、5 条复读；SFT 同数据 stop 20/20。
+    """
     p = (renderer or ChatRenderer(tok)).prompt_ids(q)
-    return join_prompt_answer(p, tok(a, add_special_tokens=False).input_ids, tok.eos_token_id)
+    return join_prompt_answer(p, tok(a, add_special_tokens=False).input_ids,
+                              tok.eos_token_id if eos else None)
 
 
 def name_logprob(body, head, tok, q: str, word: str, renderer=None) -> float:
@@ -219,6 +224,35 @@ def answer_logprobs(body, head, full: list[int], plen: int, chunk: int = 128) ->
     ids = torch.tensor([full], device=device)
     h = body(input_ids=ids[:, :-1], use_cache=False).last_hidden_state[0]
     return token_logprobs(h, head, ids[0, 1:], chunk=chunk)[plen - 1:]
+
+
+def answer_logprobs_pair(body, head, seqs, plens, chunk: int = 128):
+    """两条序列（DPO 的 chosen / rejected）塞进**同一次**前向，各返回答案段逐 token logp。
+
+    为什么等价：因果 LM 的 teacher forcing 里，右侧 padding 只影响 padding 自己那些位置
+    （每个位置只看左侧），返回值又按 `plen-1:` 逐条切掉尾巴；位置编码是 arange、两条序列
+    都从 0 起 ⇒ 真 token 的 RoPE 一个没变。唯一的前提是模型的 forward 支持 batch>1，
+    所以下面显式校验形状，不支持就报错而不是静默拿到错误的数。
+
+    为什么要它：DPO 每步的墙钟几乎全是「权重从内存流到显存」——61 GiB/趟、实测
+    8.8 GiB/s ⇒ 约 7 s/趟。拆开跑是 2 趟前向 + 2 趟反传重算，合起来是 1 趟 + 2 趟，
+    每步少一趟；而且更关键的是 1.65× 的端到端差距（SFT 7.05 s/步 vs DPO 15.6 s/步）
+    本来就是这件事造成的，不是 DPO 的数学更贵。
+    """
+    device = next(body.parameters()).device
+    b = len(seqs)
+    t = max(len(s) for s in seqs) - 1
+    ids = torch.zeros((b, t + 1), dtype=torch.long, device=device)
+    for i, s in enumerate(seqs):
+        ids[i, :len(s)] = torch.tensor(list(s), device=device)
+    h = body(input_ids=ids[:, :-1], use_cache=False).last_hidden_state
+    if h.dim() != 3 or h.shape[0] != b:
+        raise SystemExit(
+            f"answer_logprobs_pair: 期望 (B,T,H) 且 B={b}，拿到 {tuple(h.shape)} —— 该模型的 "
+            "forward 不支持 batch>1，不要开 --dpo-fuse（拆开跑仍然等价，只是慢）")
+    lp = token_logprobs(h.reshape(-1, h.shape[-1]), head, ids[:, 1:].reshape(-1), chunk=chunk)
+    lp = lp.view(b, t)
+    return [lp[i, plens[i] - 1:len(seqs[i]) - 1] for i in range(b)]
 
 
 @torch.no_grad()
@@ -505,8 +539,15 @@ def _eval_only(args, tok, renderer) -> int:
         with strata_client._OPENER.open(
                 args.gen_engine.rstrip("/") + "/v1/models", timeout=30) as _r:
             emodel = json.loads(_r.read())["data"][0]["id"]
+    # 这条路径不加载权重，所以 arch 只能由权重形态推（--gguf ⇒ qwen4exp，HF 目录看 model_type）。
+    # 推不出来就直接停：写错 arch 的 adapter 引擎会拒载，而"拒载"发生在换表那一刻、训练已经白跑。
+    kind = args.backend if args.backend != "auto" else detect_kind(model_dir=args.model, gguf=args.gguf)
+    arch = ENGINE_ARCH.get(kind)
+    if arch is None:
+        raise SystemExit(f"--eval-only 走引擎换表，backend {kind!r} 没有引擎 adapter；"
+                         f"这个家族请去掉 --gen-engine 用 torch 判分")
     gen = EngineGen(args.gen_engine, emodel, tok, renderer, alpha=args.alpha,
-                    prompt_check=args.gen_prompt_check)
+                    arch=arch, prompt_check=args.gen_prompt_check)
 
     t_all = time.time()
     info = gen.swap(torch.load(args.init_adapter, map_location="cpu"), keep_zero_b=True)
@@ -516,10 +557,16 @@ def _eval_only(args, tok, renderer) -> int:
     # 通道：训练 renderer 所在的那条 + （--eval-channels both）另一条。
     train_ch = evalgen.hf_channel(renderer)
     both = args.eval_channels == "both"
-    channels = list(evalgen.CHANNELS) if both else [train_ch]
+    if both:
+        channels = list(evalgen.CHANNELS)
+    elif args.eval_channels in evalgen.CHANNELS:
+        channels = [args.eval_channels]      # 显式点名通道（on = 只量 think_on，默认）
+    else:
+        channels = [train_ch]                # train：训练 renderer 所在的那条
     channels = [c for c in channels if c == train_ch or renderer.enabled]
-    if both and not renderer.enabled:
-        print("eval-channels both：legacy 渲染没有思考通道，只量 think_off", flush=True)
+    if any(c != train_ch for c in channels) and not renderer.enabled:
+        print(f"eval-channels {args.eval_channels}：legacy 渲染没有思考通道，只量 think_off",
+              flush=True)
 
     held_out, held_channels = {}, {}
     if args.held_data:
@@ -558,10 +605,15 @@ def _eval_only(args, tok, renderer) -> int:
                 held_out = rec          # 旧字段：训练通道那一份（pipeline.py 读它的 pass_rate）
     gen.set_renderer(renderer)
 
-    texts = cgate.sample_identity(IDENTITY_QS, 48, gen)
-    print("身份问答（引擎贪心解码，只显示答案段）:", flush=True)
-    for q, a in zip(IDENTITY_QS, texts):
-        print(f"  {q} → {a[:110]!r}", flush=True)
+    probe_qs = split_qs(getattr(args, "eval_qs", ""))
+    texts = cgate.sample_identity(probe_qs, 48, gen) if probe_qs else []
+    if probe_qs:
+        print("固定问法问答（引擎贪心解码，只显示答案段）:", flush=True)
+        for q, a in zip(probe_qs, texts):
+            print(f"  {q} → {a[:110]!r}", flush=True)
+    else:
+        print("固定问法问答：跳过（未给 --eval-qs；问哪些题是调用方的事，训练器不预设数据集）",
+              flush=True)
     total = time.time() - t_all
     print(f"--eval-only 总用时 {total:.1f} s", flush=True)
     if args.eval_json:
@@ -575,7 +627,8 @@ def _eval_only(args, tok, renderer) -> int:
                    channels, budgets,
                    [os.path.basename(args.held_data)] if args.held_data else [],
                    system=renderer.system, effort=renderer.effort or None),
-               "identity": texts, "eval_secs": round(total, 2)}
+               "probe_qs": probe_qs, "probe_texts": texts,
+               "eval_secs": round(total, 2)}
         try:
             _p.Path(args.eval_json).parent.mkdir(parents=True, exist_ok=True)
             _p.Path(args.eval_json).write_text(
@@ -684,18 +737,26 @@ def eval_gate(body, head, tok, probes: list[dict], word: str, renderer=None,
         held=held, n_gen=n_gen)
 
 
-IDENTITY_QS = cgate.IDENTITY_QS
+def split_qs(spec: str) -> list[str]:
+    """`--eval-qs` 的逗号列表 → 问法列表（空串 → 空表）。
+
+    问哪些题是**调用方**的事：身份改写给身份问法、数学题给数学题，训练器一概不认。
+    """
+    return [s.strip() for s in (spec or "").split(",") if s.strip()]
 
 
 @torch.no_grad()
 def sample_identity(body, head, tok, max_new: int = 48, renderer=None,
-                    model=None, gen=None) -> list[str]:
+                    model=None, gen=None, questions: list[str] | None = None) -> list[str]:
     """固定问法上的贪心生成文本（报告用）—— 判据与生成动作都不在本文件。
 
     `gen`：`EngineGen` 时走引擎（同一 adapter）。**必须和评估用同一个后端**：身份文本
     是给人读的判据，它和 pass@1 出自两条 decode 路径的话，报告里两列会互相打架。
     """
-    return cgate.sample_identity(IDENTITY_QS, max_new,
+    qs = questions if questions is not None else []
+    if not qs:
+        return []
+    return cgate.sample_identity(qs, max_new,
                                  gen or _torch_gen(body, head, tok, renderer, model=model))
 
 
@@ -730,7 +791,10 @@ def restore_trainable(model, snap: dict) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="", help="HF 权重目录（qwen3.5-moe 路径）")
+    ap.add_argument("--model", default="", help="HF 权重目录（qwen3.5-moe 家族 / 任意 AutoModel）")
+    ap.add_argument("--backend", default="auto", choices=("auto", "qwen4exp", "moefam", "hf"),
+                    help="模型绑定后端（见 bind.py）。auto：有 --gguf 走 qwen4exp，"
+                         "config.model_type=qwen3_5_moe 走 moefam，其余走通用 hf")
     ap.add_argument("--tokenizer", default="",
                     help="--gguf 时的 tokenizer 目录（GGUF 不带 HF tokenizer；用同家族的本地 tokenizer）")
     ap.add_argument("--gguf", nargs="+", default=[],
@@ -766,11 +830,20 @@ def main() -> int:
     ap.add_argument("--proj-seed", type=int, default=42, help="unilora 全局索引分配种子")
     ap.add_argument("--init-bound", type=float, default=0.02, help="unilora 库初始化幅度 U(-b, b)")
     ap.add_argument("--alpha", type=int, default=32)
-    ap.add_argument("--targets", default=",".join(DEFAULT_TARGETS),
-                    help="逗号分隔的挂载点（点号后缀）。默认 = 引擎 LoRA 模块能适配的全部 10 个投影"
-                         "（common/lora.ENGINE_HOOKS：注意力 7 + 共享专家 3），导出时一个都不丢；"
-                         "点名引擎不适配的（如 linear_attn.in_proj_a）会被导出丢弃 ⇒ 引擎评的 ≠ torch 训的")
+    ap.add_argument("--targets", default="auto",
+                    help="逗号分隔的挂载点（点号后缀），或 auto。auto 的规则见 bind.ModelHandle."
+                         "resolve_targets：qwen 两个家族 = 引擎 LoRA 模块能适配的全部 10 个投影"
+                         "（common/lora.ENGINE_HOOKS：注意力 7 + 共享专家 3，导出时一个都不丢）；"
+                         "hf 后端 = 模型里实际存在的标准七件套（q/k/v/o/gate/up/down），"
+                         "否则退回全部 Linear 叶子名。点名引擎不适配的（如 linear_attn.in_proj_a）"
+                         "会被导出丢弃 ⇒ 引擎评的 ≠ torch 训的")
     ap.add_argument("--ckpt", action="store_true", help="梯度检查点（默认关：seq 很短不需要）")
+    ap.add_argument("--dpo-fuse", action="store_true",
+                    help="DPO 的 chosen/rejected 合进**一次**前向（batch=2，右侧 padding）："
+                         "专家权重每步少流一趟（61 GiB ≈ 7 s）。数学等价（因果 + 右侧 padding，"
+                         "返回值按 plen-1: 切掉 padding），前提是模型支持 batch>1；不支持会显式报错。"
+                         "与 --frozen-prefix 同开时仍走 prefix 缓存那条路（它按 prefix/tail 切分，"
+                         "两条序列的 tail 长度不同但可共享缓存，语义不同，不在这里合）")
     ap.add_argument("--frozen-prefix", action="store_true",
                     help="前缀冻结反传（截断 BPTT，切分=题面边界）：**只训练模型生成段** ——"
                          "题面/用户输入永不带梯度（与它对错无关；不是模型生成的东西不该训），"
@@ -780,7 +853,8 @@ def main() -> int:
                          " past_key_values 置 None —— 静默丢缓存）；与 --pretrain-data 互斥"
                          "（整块 loss 无前缀可冻结）。训练前自动自检：同一样本两条路径的"
                          "答案 CE 必须一致（tol 1.0 nats，依据见调用处注释），不一致直接退出")
-    ap.add_argument("--out", default="lora_identity.pt")
+    ap.add_argument("--out", default="lora.pt",
+                    help="adapter 落盘路径（默认 lora.pt；以前叫 lora_identity.pt，那是把某份数据集写进了算法默认值）")
     ap.add_argument("--init-adapter", default="",
                     help="从上一阶段存下的 adapter（torch.save 的 lora_state_dict）起训；"
                          "D 阶段「身份 → 数据集」用它接课程")
@@ -801,6 +875,13 @@ def main() -> int:
     ap.add_argument("--pretrain-data", default="",
                     help="prep_pretrain.py 产出的 uint32 [n, seqlen] npy：预训练形状，"
                          "整块全 token loss（plen=1），测真实吞吐用")
+    ap.add_argument("--think-channels", "--think-targets", dest="think_channels",
+                    choices=("off", "both", "on"), default=None,
+                    help="监督哪条渲染通道：off = 只训答案段（历史行为）；both = 每条数据再补一个"
+                         " think_on sibling（= --think-synth）；**on = 只训思考通道**。"
+                         "选 on 的理由：基座在 think_on 上本来更强（math60 57/60 vs off 46/60 实测），"
+                         "而 off-only 的位移在 on 通道上是外推（2026-11-29 复读根因）——"
+                         "要「训练不改变思考状态」，就只能让 off 分布一个 token 都不进 loss")
     ap.add_argument("--think-synth", action="store_true",
                     help="每条数据追加一个 think_on 通道 sibling，思考段由 common.data.with_thinking "
                          "合成，且**思考段与答案段都进 loss**。与 --think-align 解决同一个问题"
@@ -819,6 +900,10 @@ def main() -> int:
                     help="think-align 生成思考段的预算上限。预算内没写出 `</think>` 时截断并补一个"
                          "闭标签（前缀仍 pass-through、不计 loss，只把答案段接到合法边界），"
                          "并逐条打印是哪几条 —— 那几条的思考段不是模型自然收尾的")
+    ap.add_argument("--think-preface", choices=("generic", "facts"), default="generic",
+                    help="--think-synth 合成的思考段用哪一套前言：generic = 只复述问题；"
+                         "facts = 先复述数据里的新增事实再作答（身份改写这类数据用）。"
+                         "这是数据属性，由调用方声明，训练器不再按 --data 名字嗅探")
     ap.add_argument("--seqlen", type=int, default=2048, help="--pretrain-data 的块长")
     ap.add_argument("--dpo-data", default="",
                     help="偏好对 jsonl（每行 {\"prompt\",\"chosen\",\"rejected\"}，支持 {developer} 占位符）。"
@@ -828,11 +913,15 @@ def main() -> int:
     ap.add_argument("--dpo-beta", type=float, default=0.1, metavar="B",
                     help="DPO 温度 β（论文默认 0.1）：loss = −log σ(β·margin)，"
                          "margin 按答案 token 归一（每侧各自平均，长度不变量）")
-    ap.add_argument("--dpo-nll-weight", type=float, default=0.0, metavar="L",
-                    help="DPO + λ·NLL(chosen) 正则（Rafailov/Llama-3 标准）：纯 DPO 的 "
-                         "sigmoid 在 margin 翻正后梯度自限（β_eff≈4.5 时 margin +1.6 即 "
-                         "0.07%%），chosen 绝对 logp 推不到 argmax 翻口；λ·NCL 不过 "
-                         "sigmoid，饱和区仍满梯度。λ=0 纯 DPO；λ=1 时 NLL 部分恰为同几何 SFT")
+    ap.add_argument("--dpo-nll-weight", type=float, default=1.0, metavar="L",
+                    help="DPO + λ·NLL(chosen) 正则（Rafailov/Llama-3 标准）。默认 1.0，不是 0："
+                         "纯 DPO 的 sigmoid 在 margin 翻正后梯度自限（β_eff≈4.5 时 margin +1.6 即 "
+                         "0.07%%），chosen 绝对 logp 推不到 argmax 翻口；更硬的一条实测"
+                         "（2026-12-02，62 对 on-policy 负例）：λ=0 时 probe Δ+46.7 nats 已过翻口，"
+                         "但 id20 **0/20、20/20 全 length**，id_use12 3/12 全截断 —— 纯 DPO 把 "
+                         "rejected 末端那个 EOS 一起压了下去，模型学到的是「别停」。λ·NLL 不过 "
+                         "sigmoid，饱和区仍满梯度，并在同一位置把 chosen 的 EOS 顶起来。"
+                         "λ=0 纯 DPO 仍可显式传（只用于对照/复现，不要当默认）。")
     ap.add_argument("--seed", type=int, default=0,
                     help="数据洗牌种子。默认固定：跑 A/B 时若每次命中不同专家数，"
                          "s/step 的差异会被数据顺序噪声淹没（实测 loss 0.06~1.24）")
@@ -869,11 +958,16 @@ def main() -> int:
     ap.add_argument("--ss-warmup", type=int, default=0, metavar="N",
                     help="前 N 步不做 on-policy 前缀：起点策略与真答案差得远时，生成的整段"
                          "都是噪声，先让普通 CE 把答案头压下来再开始自纠")
-    ap.add_argument("--gate-id-gen", type=int, default=0, metavar="N",
-                    help="每次能力门评估时，额外对前 N 条身份问法做贪心生成并打印（0=关）。"
-                         "能力门只生成 cap 探针的文本 —— 但「身份有没有学会」只能在身份"
-                         "问法的生成文本里看，且**逐评估点**看才能区分「学不会」和"
-                         "「学过了头（自环）」。N=2 的成本约 2 次 40 token 解码")
+    ap.add_argument("--gate-gen", "--gate-id-gen", dest="gate_gen", type=int, default=0,
+                    metavar="N",
+                    help="每次能力门评估时，额外对 `--eval-qs` 的前 N 条问法做贪心生成并打印"
+                         "（0=关；`--gate-id-gen` 是同一个参数的遗留名）。能力门只生成 cap "
+                         "探针的文本，而「目标事实学没学会 / 是不是已经自环」只能在这些问法的"
+                         "生成文本里逐评估点看 —— 「学不会」和「学过了头」的处方完全相反。"
+                         "N=2 的成本约 2 次 40 token 解码")
+    ap.add_argument("--eval-qs", default="", metavar="Q1,Q2",
+                    help="逗号分隔的固定问法：训练前/后各生成一次做对照，`--gate-gen` 也用这批。"
+                         "**不给就全部跳过** —— 问哪些题由调用方按数据集决定，训练器不预设")
     ap.add_argument("--save-every", type=int, default=0, metavar="N",
                     help="每 N 步另存一份 `<--out>.step<N>.pt`（0=只存末步，历史行为）。"
                          "配合 `--eval-every 0` 就是「训练只产检查点、判分全交给引擎」那条路："
@@ -894,10 +988,20 @@ def main() -> int:
     ap.add_argument("--probes", default=_default_probes(),
                     help="能力门探针 jsonl（kind: identity | cap，cap 行带 target）。"
                          "与训练数据措辞、目标必须错开 —— 用训练样本自评等于没测")
+    ap.add_argument("--post-ce", action="store_true",
+                    help="训完把**训练集**的答案 CE 再算一遍打印前后对照（默认关）。这是纯诊断，"
+                         "62 对 × 2 侧 = 124 次带权重的全序列前向，在 61 GiB MoE 上要 15–20 分钟，"
+                         "而且量的是训练集本身，判不了泛化。要看泛化请用 --eval-every / 统一考场")
     ap.add_argument("--cap-tol", type=float, default=0.5, metavar="NATS",
                     help="能力门容差：cap CE 相比训练起点涨超过它，该次评估不配做 best")
     ap.add_argument("--cap-stop", type=float, default=1.5, metavar="NATS",
                     help="能力门硬顶：cap CE 涨超过它立即停训，恢复 best 快照再存盘")
+    ap.add_argument("--cap-rollback", action="store_true",
+                    help="能力门越界时**当场**回退到 best 快照并把 lr 乘 0.5（默认关 = 只在收尾回退）。"
+                         "与零阶侧 guard.CapGuard 同一份判据：那边的「撤销这一步」在反传没有免费的"
+                         "探测点，等价物是「撤到上一个通过点 + 减速」")
+    ap.add_argument("--cap-rollback-max", type=int, default=3, metavar="N",
+                    help="整场训练最多回退几次（默认 3）。回退是减速不是重启，次数用完就只记账")
     ap.add_argument("--held-data", default="",
                     help="任务 heldout 集 jsonl（字段同 --data：prompt + answer/target），"
                          "**不参与训练**，每评估点算答案 CE。非身份任务（数学题 / 事实注入）"
@@ -915,10 +1019,11 @@ def main() -> int:
                     help="held 生成的 token 上限（0=按题集×通道查 common/evalgen.SETS 的登记值，"
                          "不在登记表里则 512/2048）。思考通道必须给足：预算不够时思考段还没写完"
                          "就被截断，于是每条都判错、且错得与能力无关")
-    ap.add_argument("--eval-channels", choices=("train", "both"), default="train",
-                    help="--eval-only 量哪几条通道。train=训练 renderer 所在的那条（默认）；"
-                         "both=think_off 与 think_on 都量（契约渲染才有思考通道），结果按通道分开记。"
-                         "跨臂比较请用 training/eval_unified.py")
+    ap.add_argument("--eval-channels", choices=("on", "off", "train", "both"), default="on",
+                    help="--eval-only 量哪几条通道。**on（默认）= 只量 think_on** —— 判据统一在"
+                         "「模型带着思考状态回答」这条上，训练若只动 off、on 掉分就是侧伤；"
+                         "both = 两条都量并分开记（对照用，时间翻倍）；train = 训练 renderer 那条；"
+                         "off = 只量 think_off。跨臂比较请用 training/eval_unified.py")
     ap.add_argument("--gen-prompt-check", choices=("error", "warn"), default="error",
                     help="引擎实际读到的 prompt_ids 与训练侧渲染不一致时：error=报错退出（默认），"
                          "warn=只打印。不一致意味着「引擎评估」评的是另一条 prompt")
@@ -956,6 +1061,18 @@ def main() -> int:
                          f"{CHAT_TEMPLATE_NAME} 并显式钉住模板文本，避免 HF 目录里的模板"
                          "与引擎 pack 里的那份悄悄不同；找不到会打警告并回退 HF 自带模板")
     args = ap.parse_args()
+    # 默认与零阶线同一个值（both）：评测统一在 think_on 上读数，只训 off 会让 on 成为外推。
+    # DPO 的偏好对暂时只支持单通道，所以那边退回 off（README 里记着这是缺口）。
+    if args.think_channels is None:
+        # 默认 on：只训「带思考段」的那条通道。理由（2026-12-02 用户定）：
+        # 判据只在 think_on 上读，且 off-only 的位移在 on 上是外推（复读根因）；
+        # 反过来只在 on 上做位移，就不动 off 分布 —— 这是「训练不改变思考状态」的干净做法。
+        args.think_channels = "on"
+    if args.think_synth and args.think_channels == "off":
+        args.think_channels = "both"      # 旧写法，等价于 --think-channels both
+    if args.think_channels == "on" and args.think_align:
+        raise SystemExit("--think-channels on 与 --think-align 互斥：两者都在造 on 通道样本，"
+                         "一个用合成思考段（计入 loss）、一个用 B=0 自写的（pass-through）")
     if args.frozen_prefix:
         if args.ckpt:
             raise SystemExit("--frozen-prefix 与 --ckpt 互斥：HF 的 GradientCheckpointingLayer "
@@ -985,7 +1102,15 @@ def main() -> int:
                 "--data-boost 自动注入；也可以显式给 --boosted-data <产物路径>。\n"
                 "  直接把产物当 --data：字段名对不上（产物叫 boosted），而且训练日志里就再也"
                 "分不出你喂的是原始数据还是增强数据。")
-    data = read_sft_rows(args.data, args.word) if args.data else builtin_data(args.word)
+    # 数据集必须显式给出（2026-12-02）：以前这里是 `else builtin_data(args.word)`，
+    # 「忘了传 --data」被静默当成「那就训内置身份集」。指定数据集与算法无关，
+    # 所以没有默认数据集；DPO 的 chosen/rejected 自带数据，不需要 --data。
+    if args.dpo_data:
+        data: list[tuple[str, str]] = []
+    elif args.data:
+        data = read_sft_rows(args.data, args.word)
+    else:
+        raise SystemExit("--data 或 --dpo-data 必须显式给出（算法不预设数据集）")
     # 投影采样（arXiv:2610.02140）：把 off-policy 的专家轨迹换成「基座自己会说、信息不变」
     # 的那一版。判据是 2026-11-18 的五组对照 —— 直接在这批专家轨迹上 SFT，CE 从 3.67 降到
     # 1.77 而 pass@1 反而掉（L5 6→3），梯度花在「改口说另一种腔调」上。所以默认(auto)会优先
@@ -1060,10 +1185,9 @@ def main() -> int:
     tok = AutoTokenizer.from_pretrained(args.tokenizer or args.model)
 
     # 渲染契约：把采样侧的三个条件原样搬过来。缺一个就是 off-policy，且不报错。
-    sys_prompt = args.system_prompt or ""
-    if sys_prompt == "identity":
-        raise SystemExit("--system-prompt identity 只在 mezo 侧展开（身份事实模板在 mezo.py）；"
-                         "backward 请传展开后的全文，或改用 --method mezo")
+    # 占位写法（`identity` 等）在**数据集模块**里展开成实际文本，两条线同一份实现；
+    # 这里不再硬编码任何事实模板，也不再因为「本线不认某个名字」把用户挡回去。
+    sys_prompt = expand_system_prompt(args.system_prompt or "", args.word or "")
     contract = bool(sys_prompt or args.reasoning_effort or args.chat_template)
     tpl_path = args.chat_template
     if contract and not tpl_path:
@@ -1109,18 +1233,15 @@ def main() -> int:
     torch.cuda.reset_peak_memory_stats()
     t_run0 = time.time()      # 报告口径：总用时 = 加载 + 数据准备 + 训练 + 评估
 
-    t0 = time.time()
+    # 权重 → ModelHandle：家族差异（GGUF+NF4 专家 / qwen3.5-moe 流式 / 任意 HF）全在 bind.py 里，
+    # 本文件从这一行往下不再出现任何具体模型名。auto 判据见 bind.detect_kind。
+    handle = bind_model(args.backend, model_dir=args.model, gguf=args.gguf, pack=args.pack,
+                        tok=tok, log=print)
+    model, body, head = handle.model, handle.body, handle.head
+    # DPO 的 rows=2 不是「排队」语义：margin loss 需要 chosen/rejected 两条序列的前向图同时
+    # 存活才能做差反传（2026-10-31 实测无 ckpt 峰值 59.8 GiB）。ckpt 状态必须如实传，
+    # 无 ckpt 时公式按 NO_CKPT_FACTOR 修正 —— bwd 公式本身是开 ckpt 标定的。
     if args.gguf:
-        if not args.pack:
-            raise SystemExit("--gguf needs --pack (loader_qwen4.py convert 的产物)")
-        from loader_qwen4 import load_model
-
-        model, _meta = load_model(args.gguf, args.pack)
-        platform_check.warn_if_gdn_fell_back(log=print)
-        # DPO 的 rows=2 不是「排队」语义：margin loss 需要 chosen/rejected
-        # 两条序列的前向图同时存活才能做差反传（2026-10-31 实测无 ckpt 峰值
-        # 59.8 GiB）。ckpt 状态必须如实传，无 ckpt 时公式按 NO_CKPT_FACTOR
-        # 修正 —— bwd 公式本身是开 ckpt 标定的。
         if args.frozen_prefix:
             print("frozen-prefix: 显存预算待数据编码后按实际 prefix/tail 长度检查"
                   "（require_budget_frozen）—— 全序列 bwd 公式不适用此模式")
@@ -1129,58 +1250,29 @@ def main() -> int:
                                      mode="bwd", ckpt=args.ckpt,
                                      moe_staging=(0.0 if args.ckpt else mem_guard.MOE_STAGING_GIB),
                                      log=print)
-        experts = {}
-        print(f"loaded from GGUF {time.time() - t0:.0f}s  "
-              f"{torch.cuda.memory_allocated() / 2**30:.1f} GiB", flush=True)
-    else:
-        if not args.model:
-            raise SystemExit("--model (HF dir) or --gguf is required")
-        model, experts = build_skeleton(args.model)
-        materialize(model, experts, device, torch.bfloat16)
-        stream_load(model, experts, args.model, device)
-        print(f"loaded {time.time() - t0:.0f}s  {torch.cuda.memory_allocated() / 2**30:.1f} GiB", flush=True)
     torch.cuda.empty_cache()
-    # 必须显式 train()：HF 的 checkpoint 分支条件是 self.gradient_checkpointing and
-    # self.training，load_model 里 model.eval() 过，不切回则逐层 checkpoint 不生效，
-    # 流式专家解出的权重会全部滞留在 autograd 图里（125B 实测 OOM 84GB）。
-    model.train()
-    print("breakdown:", {k: round(v, 2) for k, v in nbytes_of(model, experts).items()}, flush=True)
+    print("breakdown:", {k: round(v, 2) for k, v in handle.mem_breakdown().items()}, flush=True)
     load_secs = time.time() - t_run0
 
-    model.config.use_cache = False
-    freeze_all(model)
-    targets = tuple(t for t in args.targets.split(",") if t)
-    if args.lora_method == "unilora":
-        import unilora
-
-        n = unilora.inject_unilora(model, targets=targets, r=args.rank, theta_d_length=args.theta_d,
-                                   proj_seed=args.proj_seed, init_bound=args.init_bound)
-        s = unilora.trainable_summary(model)
-    else:
-        n = inject_lora(model, targets=targets, r=args.rank, alpha=args.alpha,
-                        seed=args.seed)   # A 的初始化也归 --seed 管，同 seed ⇒ 同初始 adapter
-        s = trainable_summary(model)
+    handle.freeze()     # 必须在 inject 之前（见 bind.ModelHandle.freeze 的注释）
+    targets = handle.resolve_targets(args.targets)
+    n, s = handle.inject(targets=targets, rank=args.rank, alpha=args.alpha, seed=args.seed,
+                         lora_method=args.lora_method, theta_d=args.theta_d,
+                         proj_seed=args.proj_seed, init_bound=args.init_bound)
     print(f"{args.lora_method}: {n} modules, trainable {s['trainable']:,} ({s['pct']:.6f}%)", flush=True)
+    print(f"targets: {','.join(handle.targets)}", flush=True)
 
     # ---- 课程续训：从上一阶段存下的 adapter 起（D 阶段「身份 → 数据集」就靠它）----
     if args.init_adapter:
-        k = load_lora_state(model, args.init_adapter)
+        k = handle.load_adapter(args.init_adapter)
         print(f"init-adapter: 载入 {k} 个 LoRA 张量 ← {args.init_adapter}", flush=True)
+    handle.after_inject(ckpt=args.ckpt)
     if args.ckpt:
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        lm = getattr(getattr(model, "model", None), "language_model", None)
-        if lm is not None:
-            lm.gradient_checkpointing = True
         print("gradient checkpointing: on", flush=True)
     elif args.gguf:
-        # no-ckpt 反传：ctx 不再钉专家权重（~61 GiB @ T=2048，92.63 GiB OOM 的主体），
-        # backward 按专家 id 从 tiered pack 现取（惰性开关，loader 首次 forward 才读）。
-        # 代价：每专家 backward 多一次 2.49 MiB H2D（dn/gu 两节点共享）。
-        os.environ["STRATA_EXPERT_REFETCH"] = "1"
         print("expert refetch: on（no-ckpt 反传，权重不进图；重开 --ckpt 则自动回到"
               "「权重随重算前向再流一次」的旧语义）", flush=True)
 
-    body, head = text_model(model), model.lm_head
     lp0 = name_logprob(body, head, tok, args.probe, args.word, renderer=renderer)
     print(f"before: logp('{args.word}' | {args.probe!r}) = {lp0:.4f} (p={math.exp(lp0):.8f})", flush=True)
 
@@ -1191,25 +1283,36 @@ def main() -> int:
         if args.lora_method == "unilora":
             raise SystemExit("--gen-engine 只支持标准 LoRA：UniLoRA 的扰动没有对应的 GGUF adapter，"
                              "导出会静默丢掉全部参数（评估就成了测 base）")
+        if not handle.supports_engine_adapter:
+            raise SystemExit(
+                f"--gen-engine 需要引擎 adapter，而 backend {handle.kind!r} 没有：adapter 的投影形状是"
+                f"从基座 GGUF 量的。去掉 --gen-engine 即用 torch 生成；要跑引擎评估请换有 GGUF 的家族。")
         emodel = args.gen_engine_model
         if not emodel:
             with strata_client._OPENER.open(
                     args.gen_engine.rstrip("/") + "/v1/models", timeout=30) as _r:
                 emodel = json.loads(_r.read())["data"][0]["id"]
-        gen_be = EngineGen(args.gen_engine, emodel, tok, renderer, alpha=args.alpha)
+        # arch 必须等于基座 GGUF 的 general.architecture，引擎逐字比对、不一致拒载。
+        gen_be = EngineGen(args.gen_engine, emodel, tok, renderer, alpha=args.alpha,
+                           arch=handle.engine_arch)
         # 起点 B=0：必须 keep_zero_b，否则一个张量都写不出来（引擎没有 adapter 可换）
         gen_be.swap(snapshot_trainable(model), keep_zero_b=True)
         print(f"eval generation -> engine {args.gen_engine}（model {emodel}；挂点全部在 "
               f"verify 的投机路径内 ⇒ 照用 MTP，不关投机）", flush=True)
 
-    # 训练前的身份问答实际文本：错事实只有看文本才发现（logprob 只看「像不像」）
-    was_training = model.training
-    model.eval()
-    id_gen_before = sample_identity(body, head, tok, renderer=renderer, model=model, gen=gen_be)
-    if was_training:
-        model.train()
-    print("before 身份问答: "
-          + " | ".join(f"{q}→{a[:60]}" for q, a in zip(IDENTITY_QS, id_gen_before)), flush=True)
+    # 训练前的固定问法实际文本：错事实只有看文本才发现（logprob 只看「像不像」）。
+    # 问哪些题由 `--eval-qs` 给 —— 训练器不预设数据集，也不为了打印白跑一次生成。
+    probe_qs = split_qs(getattr(args, "eval_qs", ""))
+    id_gen_before: list[str] = []
+    if probe_qs:
+        was_training = model.training
+        model.eval()
+        id_gen_before = sample_identity(body, head, tok, questions=probe_qs,
+                                        renderer=renderer, model=model, gen=gen_be)
+        if was_training:
+            model.train()
+        print("before 固定问法: "
+              + " | ".join(f"{q}→{a[:60]}" for q, a in zip(probe_qs, id_gen_before)), flush=True)
 
     if args.pretrain_data:
         import numpy as np
@@ -1219,8 +1322,17 @@ def main() -> int:
         enc = [(list(map(int, blocks[i])), 1) for i in range(len(blocks))]
         print(f"pretrain data: {len(enc)} blocks × {args.seqlen} tokens", flush=True)
     else:
-        enc = [encode(tok, q, a, renderer=renderer) for q, a in data]   # [(ids, plen), ...]
-        if args.think_synth:
+        # `--think-channels`：训哪条渲染通道。off = 历史行为（只训答案段）；both = 再补一条
+        # think_on sibling；**on = 只训思考通道**（off 那条一个 token 都不进 loss）。
+        # 为什么需要 on：基座自己在 think_on 上更强（math60：off 46/60 vs on 57/60），
+        # 而 off-only 训练把 think_on 变成外推（复读根因）。想「训练对思考状态无影响」，
+        # 唯一干净的做法是只在 on 通道上做位移、根本不碰 off 分布。
+        _ch = args.think_channels
+        enc: list[tuple[list[int], int]] = ([] if _ch == "on"
+                                            else [encode(tok, q, a, renderer=renderer)
+                                                  for q, a in data])   # [(ids, plen), ...]
+        n_off = len(enc)
+        if _ch in ("both", "on") and dpo_rows is None:
             # on 通道 sibling，思考段用 `common.data.with_thinking` 合成、**计入 loss**
             # （plen 落在 prompt 末尾，整条 on 样本都被监督）。
             #
@@ -1233,9 +1345,9 @@ def main() -> int:
             # 思考段 48 min 仍未跑完一轮训练，且「你被谁微调过？」在预算内根本不收尾；
             # 合成分支零生成开销 —— 这条数据通道不该被生成速度卡住。
             if dpo_rows is not None:
-                raise SystemExit("--think-synth 暂不支持 --dpo-data（偏好对的通道对齐要另设计）")
+                pass   # DPO 的 on 通道在下面 dpo_enc 里单独构造（chosen/rejected 共享同一段前言）
             if args.pretrain_data:
-                raise SystemExit("--think-synth 与 --pretrain-data 互斥")
+                raise SystemExit(f"--think-channels {_ch} 与 --pretrain-data 互斥")
             t_ta = time.time()
             renderer_on = renderer.channel(True)
             _tail = tok.decode(renderer_on.prompt_ids("x")[-8:])
@@ -1245,22 +1357,26 @@ def main() -> int:
             # 空思考分支的尾段直接是 ` Response`，此时必然拦下。
             if "<think" not in _tail:
                 raise SystemExit(
-                    f"think-synth: on 通道 sibling 的渲染没有开思考段"
+                    f"think-channels {_ch}: on 通道 sibling 的渲染没有开思考段"
                     f"（实测尾段 {_tail!r}）—— legacy 渲染器的默认是 enable_thinking=False"
                     "（空思考段），必须显式传 True 才与引擎侧 think_on 模板同源；"
                     "否则训练仍只见 off 分布，开关形同虚设")
             for q, a in data:
                 p_on = renderer_on.prompt_ids(q)
-                head_txt = with_thinking(q, "", args.word or "", identity=True)
+                # `--think-preface facts`（默认 generic）：思考段要不要先复述数据里的新增事实。
+                # 这是**数据属性**，不是算法知识 —— 以前这里写死 `identity=True`，等于把
+                # 「这份数据是身份改写」编进了训练器（2026-12-02 清理）。
+                head_txt = with_thinking(q, "", args.word or "",
+                                         args.think_preface == "facts")
                 seg = tok(head_txt, add_special_tokens=False).input_ids
                 ans = tok(a, add_special_tokens=False).input_ids
                 enc.append((p_on + seg + ans + [tok.eos_token_id], len(p_on)))
-            _ts_lens = sorted(len(b) - pl for b, pl in enc[len(data):])
-            print(f"think-synth: +{len(data)} 个 think_on sibling"
+            _ts_lens = sorted(len(b) - pl for b, pl in enc[n_off:])
+            print(f"think-channels {_ch}: +{len(data)} 个 think_on sibling"
                   f"（被监督的思考+答案段 "
                   f"{_ts_lens[len(_ts_lens) // 2] if _ts_lens else 0} tok 中位，"
-                  f"总长 {min(len(b) for b, _ in enc[len(data):])}–"
-                  f"{max(len(b) for b, _ in enc[len(data):])} tok，"
+                  f"总长 {min(len(b) for b, _ in enc[n_off:])}–"
+                  f"{max(len(b) for b, _ in enc[n_off:])} tok，"
                   f"{time.time() - t_ta:.1f}s）—— 思考段与答案段都进 loss", flush=True)
         if args.think_align:
             # think_on sibling：训练起点（B=0）模型在 on 通道自己写思考，pass-through；
@@ -1323,7 +1439,12 @@ def main() -> int:
                   f"总长 {min(len(b) for b, _ in enc[len(data):])}–{max(len(b) for b, _ in enc[len(data):])} tok，"
                   f"生成 {time.time() - t_ta:.0f}s）—— loss 只盯 `</think>` 之后", flush=True)
     lens = [len(b) for b, _ in enc]   # 全量：训练报告按 ce_ref 的行数索引，写死前 12 条会在 >12 行数据上越界（the end-of-run report crashed after step 40 on 26-row data, adapter save never ran）
-    print("seq lens:", lens, flush=True)
+    # DPO 只走 dpo_enc（`data` 是空的，这是正常的），打印它自己的长度；
+    # 以前这里无条件打 enc，DPO 臂会显示 `seq lens: []`，看着像「数据没读到」。
+    if dpo_rows is not None:
+        print(f"seq lens: DPO {len(dpo_rows)} 对（chosen/rejected 各一条，SFT 序列数为 0）", flush=True)
+    else:
+        print("seq lens:", lens, flush=True)
     # 目标里到底有没有「推理链」—— 这件事不看不知道：2026-11-18 把 24 条 MATH 的
     # solution 写进 `solution` 字段、只把 gold 数字留给 `answer`，于是每条目标平均
     # 2.9 token，训练实际在教「跳过推理直接报数」（v2 就是这样把 cap5 从 5/5 练到 2/5 的）。
@@ -1348,11 +1469,28 @@ def main() -> int:
         t_ref = time.time()
         was_training = model.training
         model.eval()
-        dpo_enc = [(encode(tok, whoami.apply(r["prompt"], args.word),
-                           whoami.apply(r["chosen"], args.word), renderer=renderer),
-                    encode(tok, whoami.apply(r["prompt"], args.word),
-                           whoami.apply(r["rejected"], args.word), renderer=renderer))
-                   for r in dpo_rows]
+        # 通道与 SFT 同一套语义：off = 原答案；on = 两侧都补同一段合成思考前言
+        # （chosen/rejected 共享前缀 ⇒ margin 只来自答案段）；both = 两条都算一对。
+        _ch = args.think_channels
+        _facts = getattr(args, "think_preface", "generic") == "facts"
+        _rend_on = renderer.channel(True) if _ch in ("on", "both") else None
+        dpo_enc = []
+        for r in dpo_rows:
+            q = whoami.apply(r["prompt"], args.word)
+            c = whoami.apply(r["chosen"], args.word)
+            j = whoami.apply(r["rejected"], args.word)
+            # rejected 侧**不带 EOS**：−logp(rejected) 里那个终止符会把「停」压低。
+            # chosen 侧保留 EOS（NLL 项正是靠它教收尾）。
+            if _ch in ("off", "both"):
+                dpo_enc.append((encode(tok, q, c, renderer=renderer),
+                                encode(tok, q, j, renderer=renderer, eos=False)))
+            if _rend_on is not None:
+                ct = with_thinking(q, c, args.word or "", _facts)
+                jt = with_thinking(q, j, args.word or "", _facts)
+                dpo_enc.append((encode(tok, q, ct, renderer=_rend_on),
+                                encode(tok, q, jt, renderer=_rend_on, eos=False)))
+        print(f"dpo think-channels {_ch}: {len(dpo_enc)} 对"
+              f"（{len(dpo_rows)} 条数据 × {'2' if _ch == 'both' else '1'} 条通道）", flush=True)
         dpo_ref = [(answer_logprob_sum(body, head, fc, pc),
                     answer_logprob_sum(body, head, fj, pj)) for (fc, pc), (fj, pj) in dpo_enc]
         if was_training:
@@ -1490,10 +1628,10 @@ def main() -> int:
         if dpo_enc is None:
             if ref_ce_lists is not None:
                 ce_ref = [sum(c) / max(1, len(c)) for c in ref_ce_lists]
-            else:
+            elif args.post_ce:
                 ce_ref = [sum(c) / max(1, len(c)) for c in
                           (answer_ref_ce(body, head, full, plen) for full, plen in enc)]
-        else:
+        elif args.post_ce:
             dpo_ref_ce = [(sum(answer_ref_ce(body, head, fc, pc)) / max(1, len(fc) - pc),
                            sum(answer_ref_ce(body, head, fj, pj)) / max(1, len(fj) - pj))
                           for (fc, pc), (fj, pj) in dpo_enc]
@@ -1612,13 +1750,19 @@ def main() -> int:
               f"（答案开头换成**当前策略**生成的 K 个 token，loss 仍对真答案求 CE）", flush=True)
     ss_any = 0        # 累计：真的发生了替换（生成前缀与真答案有分歧）的样本数
     ss_same = 0       # 累计：生成的 K 个 token 与真答案逐 token 相同（无新信号）
+    # 能力门回退（--cap-rollback）：越界就撤到 best + 减速。与零阶侧 CapGuard 同一套
+    # 语义（reject ⇒ 撤销 + 缩步长），只是反传没有免费探测点，只能按 --gate-every 的
+    # 评估点判。回退次数受限：减速后的路再撞线说明「这组数据本身就要求越界」，
+    # 那时该换数据形态，而不是无限回退。
+    cap_lr_scale = 1.0
+    cap_rollbacks = 0
     for step in range(1, args.steps + 1):
         last_step = step
         t0 = time.time()
         # lr 调度在**每一步开头**定：AdamW 的 step() 用的就是此刻 param_group 里的值。
         # const + 无 warmup 时算出来就是 args.lr（`set_lr` 只写字段，不碰矩估计）。
         cur_lr = lr_at(step, args.steps, args.lr, args.lr_final, args.lr_schedule, args.warmup)
-        rule.set_lr(cur_lr)
+        rule.set_lr(cur_lr * cap_lr_scale)
         lr_txt = f"  lr {cur_lr:.2e}" if (args.lr_schedule != "const" or args.warmup) else ""
         rule.zero_grad()
         tot, n_ans, n_sel, gn = 0.0, 0, 0, 0.0
@@ -1652,8 +1796,12 @@ def main() -> int:
                     lpc = tail_logprobs(body, head, tc, cache)[off:]
                     lpj = tail_logprobs(body, head, tj, cache)[off:]
                 else:
-                    lpc = answer_logprobs(body, head, fc, pc)
-                    lpj = answer_logprobs(body, head, fj, pj)
+                    if args.dpo_fuse:
+                        # 一对一次前向：专家权重只流一遍（见 answer_logprobs_pair 的推导）。
+                        lpc, lpj = answer_logprobs_pair(body, head, (fc, fj), (pc, pj))
+                    else:
+                        lpc = answer_logprobs(body, head, fc, pc)
+                        lpj = answer_logprobs(body, head, fj, pj)
                 if mc is not None:
                     # excess：双侧各留在「起点惊讶」的 token 上。ref 用同一掩码口径
                     #（ref logp = −CE，dpo_refce_tok 在选块处预计算）。
@@ -1811,7 +1959,7 @@ def main() -> int:
                 and dpo_enc is None):
             ck = f"{args.out}.step{step}.pt"
             try:
-                torch.save(_lora_state(model), ck)
+                torch.save(handle.state_dict(lora_method=args.lora_method), ck)
                 print(f"  saved {ck}", flush=True)
             except OSError as e:
                 print(f"  WARN: 中途存点失败（训练继续）：{e}", flush=True)
@@ -1837,16 +1985,16 @@ def main() -> int:
             ev = eval_gate(body, head, tok, probes, args.word, renderer=renderer,
                            model=model, held=held, gen=gen_be,
                            n_gen=2 if did_gen else 0)
-            # 身份文本的逐评估点轨迹（--gate-id-gen）：能力门自带的 gen 只生成 cap 探针，
-            # 而「身份学没学会 / 是不是已经自环」只在身份问法上看得出来。逐点看才能把
-            # 「还没学会」和「学会了但已经重复到自环」分开 —— 这两者的处方完全相反
+            # 目标事实的逐评估点轨迹（--gate-gen）：能力门自带的 gen 只生成 cap 探针，
+            # 而「目标事实学没学会 / 是不是已经自环」只在 --eval-qs 那批问法上看得出。
+            # 逐点看才能把「还没学会」和「学会了但已经重复到自环」分开 —— 两者处方相反
             # （前者加步数，后者立刻停）。
-            if args.gate_id_gen:
+            if args.gate_gen and probe_qs:
                 # 必须显式 no_grad：torch 后端的 `_torch_gen` 自己不带装饰（它的调用方都在
                 # no_grad 里），裸调会在 40 步解码上建出整张图 —— 实测 rank64 下一次就 58.8 GiB OOM。
                 with torch.no_grad():
                     gg = gen_be or _torch_gen(body, head, tok, renderer, model=model)
-                    for q in IDENTITY_QS[:args.gate_id_gen]:
+                    for q in probe_qs[:args.gate_gen]:
                         r = gg(q, 40)
                         print(f"    id-gen[{step}] {q} → {r['text'][:110]!r} eos={int(r['eos'])}",
                               flush=True)
@@ -1879,6 +2027,16 @@ def main() -> int:
             if v == "accept":
                 best = {"step": step, "objective": objective, "id_delta": id_delta,
                         "cap_drift": cap_drift, "sd": snapshot_trainable(model)}
+            elif (v == "reject" and getattr(args, "cap_rollback", False) and best is not None
+                  and cap_rollbacks < int(args.cap_rollback_max or 0)):
+                # 当场回退：不是「记一笔、收尾再说」—— 越界之后继续跑的那段才是真损失
+                # （2026-12-03 的 35B：越界后又跑了 2000 步，best 还停在越界前）。
+                n_rb = restore_trainable(model, best["sd"])
+                cap_rollbacks += 1
+                cap_lr_scale *= 0.5
+                print(f"    cap-rollback #{cap_rollbacks}: 恢复 step {best['step']} 的 {n_rb} 个张量，"
+                      f"lr ×0.5 ⇒ {cap_lr_scale:.2f}（capΔ {cap_drift:+.3f} > tol {args.cap_tol}）",
+                      flush=True)
 
     # ---- 能力门收尾：终评 + 恢复 keep-best，再走存盘 ----
     if base_eval is not None:
@@ -1963,14 +2121,18 @@ def main() -> int:
 
     was_training = model.training
     model.eval()
-    if ce_ref is not None:
+    # 这段「训练题 CE 前后对照」是纯诊断：62 对 × 2 侧 = 124 次带权重的全序列前向，
+    # 在 61 GiB MoE 上就是 15~20 分钟，而它衡量的正是训练集本身（「已训多少行」那一列，
+    # 判不了泛化）。默认关，要跑加 --post-ce。
+    # 2026-12-02：dpo_v2 124 步训练完就卡在这一段，进程被强退，adapter.pt 没写出来。
+    if args.post_ce and ce_ref is not None:
         ce_now = [sum(c) / max(1, len(c)) for c in (_ce_now(f, p) for f, p in enc)]
         print("训练题效果（答案 CE nats/token，越小越好；全序列口径 = 与评估同尺）:", flush=True)
         for i, (a, b) in enumerate(zip(ce_ref, ce_now)):
             print(f"  #{i}  len {lens[i]:3d}  {a:6.3f} → {b:6.3f}  ({b - a:+.3f})", flush=True)
         m0, m1 = sum(ce_ref) / len(ce_ref), sum(ce_now) / len(ce_now)
         print(f"  均值         {m0:6.3f} → {m1:6.3f}  ({m1 - m0:+.3f})", flush=True)
-    elif dpo_ref_ce is not None:
+    elif args.post_ce and dpo_ref_ce is not None:
         now = [ (sum(_ce_now(fc, pc)) / max(1, len(fc) - pc),
                  sum(_ce_now(fj, pj)) / max(1, len(fj) - pj))
                 for (fc, pc), (fj, pj) in dpo_enc]
@@ -2035,28 +2197,24 @@ def main() -> int:
         if was_training:
             model.train()
 
-    # ---- 身份问答的实际文本（训练后）：事实对不对只能靠眼看 ----
-    was_training = model.training
-    model.eval()
-    id_gen_after = sample_identity(body, head, tok, renderer=renderer, model=model, gen=gen_be)
-    if was_training:
-        model.train()
-    print("身份问答（训练后，贪心解码；与训练前逐条对照）:", flush=True)
-    for q, b, a in zip(IDENTITY_QS, id_gen_before, id_gen_after):
+    # ---- 固定问法的实际文本（训练后）：事实对不对只能靠眼看 ----
+    id_gen_after: list[str] = []
+    if probe_qs:
+        was_training = model.training
+        model.eval()
+        id_gen_after = sample_identity(body, head, tok, questions=probe_qs,
+                                       renderer=renderer, model=model, gen=gen_be)
+        if was_training:
+            model.train()
+    print("固定问法（训练后，贪心解码；与训练前逐条对照）:", flush=True)
+    for q, b, a in zip(probe_qs, id_gen_before, id_gen_after):
         print(f"  {q}\n    before: {b[:150]}\n    after:  {a[:150]}", flush=True)
 
-    if args.lora_method == "unilora":
-        import unilora
-
-        # 物化成稠密 A/B：键名与 lora.py 约定一致，lora_to_gguf.py 直接可读。
-        # 引擎侧缩放 s = alpha/rank，导出时传 --alpha <rank> 才能逐值还原训练时的 delta。
-        sd = unilora.materialize_ab(model)
-        ck = unilora.unilora_ckpt(model, proj_seed=args.proj_seed, theta_d_length=args.theta_d,
-                                  init_bound=args.init_bound)
-        torch.save(ck, args.out + ".unilora.pt")
-    else:
-        sd = _lora_state(model)
-    torch.save(sd, args.out)
+    # 物化成稠密 A/B：键名与 lora.py 约定一致，lora_to_gguf.py 直接可读。
+    # 引擎侧缩放 s = alpha/rank，导出时传 --alpha <rank> 才能逐值还原训练时的 delta。
+    saved = handle.save_adapter(args.out, lora_method=args.lora_method, theta_d=args.theta_d,
+                                proj_seed=args.proj_seed, init_bound=args.init_bound)
+    print(f"adapter: {saved['tensors']} tensors → {saved['path']}", flush=True)
     # 完成态：把实际步数、keep-best、能力门终评、耗时与峰值并进 start 那份，不另开文件。
     # 注意不要往 extra 里放 `out`：它在 vars(args) 里已有；而且 write_run_meta 的
     # 首参就叫 out_path，重复的 out 只会覆盖同一个值、没有信息量。
@@ -2083,9 +2241,19 @@ def main() -> int:
             done_extra["held_n"] = int(base_eval["n_held"])
         done_extra["gen_ok"] = sum(1 for r in final_ev["gen"] if r["ok"])
         done_extra["gen_n"] = len(final_ev["gen"])
+    # 记分板（training/bench/scoreboard.py）要按「训练方式 · 算法」分组，这两个字段必须由
+    # 训练器自己写死，不能靠调用方从文件名猜。反传每步 1 行，也一并记下，轮次才可算。
+    done_extra["mode"] = "bwd"
+    done_extra["algo"] = "dpo" if args.dpo_data else "sft"
+    done_extra["rows_per_step"] = 1
+    # rejected 侧不带 EOS 是 2026-12-02 的判据性改动（带 EOS 时 −logp(rejected) 把终止符
+    # 一起压低 ⇒ 模型学到「别停」，id20 曾 20/20 撞上限）。落盘，表里才能区分两种口径。
+    if args.dpo_data:
+        done_extra["dpo_rejected_eos"] = False
+        done_extra["dpo_fuse"] = bool(getattr(args, "dpo_fuse", False))
     write_run_meta(args.out, args, **done_extra)
-    nz = sum(1 for v in sd.values() if float(v.abs().max()) > 0)
-    print(f"saved {args.out}: {len(sd)} tensors, non-zero {nz}, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB",
+    nz = saved["nonzero"]
+    print(f"saved {saved['path']}: {saved['tensors']} tensors, non-zero {nz}, peak {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB",
           flush=True)
     return 0
 

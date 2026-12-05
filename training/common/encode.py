@@ -53,9 +53,16 @@ def name_logprob(eng: Engine, tok, render, q: str, word: str) -> float:
 
 def eos_id(tok) -> int | None:
     """模型自己写回合结束用的那个 token（`<|im_end|>`），来自 GGUF 的
-    `tokenizer.ggml.eos_token_id`。取不到返回 None（调用方必须自己说清楚为什么不加）。"""
+    `tokenizer.ggml.eos_token_id`。取不到返回 None（调用方必须自己说清楚为什么不加）。
+
+    两条来源：引擎 tokenizer 把它放在 `special_ids` 里；HF/HFTok（torch 后端）用标准的
+    `eos_token_id` 属性。只查前者会让 torch 后端的 `answer-eos` 永远 OFF —— 那正好是
+    2026-11-15 那个「答案末尾没有停的出口」的老病，不能因为换了后端就悄悄退回去。
+    """
     sid = getattr(tok, "special_ids", None) or {}
     v = sid.get("tokenizer.ggml.eos_token_id")
+    if not isinstance(v, (int, float)):
+        v = getattr(tok, "eos_token_id", None)
     return int(v) if isinstance(v, (int, float)) else None
 
 

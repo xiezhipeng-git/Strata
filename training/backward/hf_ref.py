@@ -570,8 +570,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=0,
                     help="数据洗牌种子（与 sft.py 同口径，A/B 时两条路线走同一批块）")
     ap.add_argument("--probe", default="你是谁")
-    ap.add_argument("--objective", choices=("ce", "grpo", "dpo"), default="ce",
-                    help="目标函数。ce=SFT 口径；grpo=组内优势 × 裁剪比，需要 --rollouts"
+    ap.add_argument("--objective", choices=("sft", "ce", "grpo", "dpo"), default="sft",
+                    help="目标函数。sft=SFT 口径（遗留别名 ce）；grpo=组内优势 × 裁剪比，需要 --rollouts"
                          " 或 --prompts；dpo=偏好对 margin（零阶 DPO），需要 --dpo-data。"
                          "零阶优化器本身对三者无感 —— 它只要一个标量")
     ap.add_argument("--rollouts", default="", help="--objective grpo 的轨迹 jsonl（离线回放）")
@@ -662,7 +662,7 @@ def main() -> int:
         assert not _missing and not _unexpected, f"MTP 权重键不齐: {_missing} {_unexpected}"
         drafter.share_main(model)
         print(f"mtp drafter ready ({args.mtp_dir}) — GRPO 采样走投机解码", flush=True)
-    ce_mode = args.objective == "ce"
+    ce_mode = args.objective in ("sft", "ce")
     lp0 = (name_logprob(body, head, tok, args.probe, args.word) if ce_mode else 0.0)
     if ce_mode:
         print(f"before: logp('{args.word}' | {args.probe!r}) = {lp0:.4f} "

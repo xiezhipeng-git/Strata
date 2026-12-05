@@ -75,7 +75,8 @@ class Registry(unittest.TestCase):
         # 用户口径（2026-11-02 定稿）：算法 = sft/dpo/grpo 三个并列；算法名即目标函数。
         # 2026-11-04 加了 luspo（GRPO 的变体：优势仍走组内归一，只换损失），排在最后。
         self.assertEqual(list(algos.ALGOS), ["sft", "dpo", "grpo", "luspo"])
-        self.assertEqual(algos.ALGOS["sft"].objective, "ce")
+        # 2026-12-02：目标名从 `ce` 改成 `sft`（类本来就叫 SftMezo，ce 只是遗留别名）。
+        self.assertEqual(algos.ALGOS["sft"].objective, "sft")
         self.assertEqual(algos.ALGOS["dpo"].objective, "dpo")
         self.assertEqual(algos.ALGOS["grpo"].objective, "grpo")
         self.assertEqual(algos.ALGOS["luspo"].objective, "luspo")
@@ -218,7 +219,7 @@ class Registry(unittest.TestCase):
 
     def test_describe_lists_both_axes(self):
         text = algos.describe()
-        for word in ("sft", "mezo", "grpo", "dpo", "ce"):
+        for word in ("sft", "mezo", "grpo", "dpo"):
             self.assertIn(word, text)
 
     def test_auto_is_an_algo_name_but_not_a_fourth_objective(self):
@@ -710,6 +711,77 @@ class GuardCapabilityGate(unittest.TestCase):
     def test_hard_stop_is_strict(self):
         self.assertFalse(guard.should_hard_stop(1.5, 1.5))
         self.assertTrue(guard.should_hard_stop(1.6, 1.5))
+
+
+class GuardCapConstraint(unittest.TestCase):
+    """CapGuard：容差边界、撤销、步长回收、卡死与硬顶。
+
+    它与 `gate_verdict` 是同一份判据的两个时点：`gate_verdict` 在收尾挑 checkpoint，
+    `CapGuard` 在**每一步**判（越界撤销这一步，而不是训完再回退）。
+    """
+
+    def test_first_observation_calibrates(self):
+        g = guard.CapGuard(tol=0.05)
+        self.assertIsNone(g.cap0)
+        self.assertEqual(g.observe(3.2), "accept")
+        self.assertAlmostEqual(g.cap0, 3.2)
+        self.assertAlmostEqual(g.drift, 0.0)
+
+    def test_boundary_is_not_violation(self):
+        # 与 gate_verdict 同口径：drift == tol 放行（严格大于才越界）
+        g = guard.CapGuard(cap0=2.0, tol=0.05)
+        self.assertEqual(g.observe(2.05), "accept")
+        self.assertEqual(g.observe(2.0501), "reject")
+
+    def test_reject_shrinks_trust_and_accept_grows_it_back(self):
+        g = guard.CapGuard(cap0=2.0, tol=0.05, shrink=0.5, grow=2.0)
+        self.assertEqual(g.observe(2.2), "reject")
+        self.assertAlmostEqual(g.trust, 0.5)
+        self.assertEqual(g.observe(2.2), "reject")
+        self.assertAlmostEqual(g.trust, 0.25)
+        self.assertEqual(g.observe(2.0), "accept")
+        self.assertAlmostEqual(g.trust, 0.5)   # 通过就慢慢放回（上限 1.0）
+        g.observe(2.0)
+        self.assertAlmostEqual(g.trust, 1.0)
+
+    def test_trust_never_below_floor(self):
+        g = guard.CapGuard(cap0=2.0, tol=0.05, shrink=0.5, floor=0.1, patience=100)
+        for _ in range(10):
+            g.observe(3.0)
+        self.assertAlmostEqual(g.trust, 0.1)
+
+    def test_stuck_freezes_instead_of_aborting(self):
+        # 连续越界到 patience 次 ⇒ 参数停在可行域的墙上：冻结（继续 reject），
+        # 不中止。中止会把「护栏太紧」误报成「训练崩了」，还会丢掉边界位置这条信息。
+        g = guard.CapGuard(cap0=2.0, tol=0.05, patience=3)
+        self.assertEqual(g.observe(2.5), "reject")
+        self.assertEqual(g.observe(2.5), "reject")
+        self.assertEqual(g.observe(2.5), "reject")
+        self.assertTrue(g.stuck)
+        self.assertEqual(g.observe(2.5), "reject")
+
+    def test_hard_stop_is_immediate(self):
+        g = guard.CapGuard(cap0=2.0, tol=0.05, stop=1.0, patience=100)
+        self.assertEqual(g.observe(2.9), "reject")   # 0.05 < drift 0.9 < 硬顶 1.0：撤销但不收工
+        self.assertEqual(g.observe(3.0), "reject")
+        self.assertEqual(g.observe(3.01), "stop")    # 越过硬顶：立刻停
+
+    def test_line_carries_readings_for_the_final_table(self):
+        g = guard.CapGuard(cap0=2.0, tol=0.05)
+        g.observe(2.3)
+        s = g.line()
+        for token in ("cap 2.3000", "+0.3000", "accept 0", "reject 1"):
+            self.assertIn(token, s)
+
+    def test_bad_params_fail_loudly(self):
+        with self.assertRaises(ValueError):
+            guard.CapGuard(cap0=1.0, tol=0)
+        with self.assertRaises(ValueError):
+            guard.CapGuard(cap0=1.0, shrink=1.0)
+        with self.assertRaises(ValueError):
+            guard.CapGuard(cap0=1.0, grow=0.9)
+        with self.assertRaises(ValueError):
+            guard.CapGuard(cap0=1.0, floor=0.0)
 
 
 class GuardGenSanity(unittest.TestCase):

@@ -89,7 +89,12 @@ def load_rows(path: str) -> list[dict]:
             if miss:
                 raise SystemExit(f"{path}:{ln}: missing {', '.join(miss)} "
                                  "(每行是 {\"prompt\": <题面>, \"answer\": <标准答案>})")
-            rows.append({"prompt": str(r["prompt"]), "answer": str(r["answer"])})
+            row = {"prompt": str(r["prompt"]), "answer": str(r["answer"])}
+            # `must_include` 是**数据自己声明**的判据槽位（身份改写这类「必须说出某些事实」
+            # 的题才需要）；带上去，训练器据此产 graded 读数，不必认识数据集名字。
+            if r.get("must_include"):
+                row["must_include"] = [str(s) for s in r["must_include"]]
+            rows.append(row)
     if not rows:
         raise SystemExit(f"{path}: no rows")
     return rows

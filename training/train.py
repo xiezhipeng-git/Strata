@@ -340,6 +340,11 @@ def build_argv_engine(a, shard: str, pack: str, exe: str, prof: str) -> list[str
     翻译成它的 `--objective`；损失数学两边共用 objectives.py。
     """
     objective = algos.ALGOS[a.algo].objective
+    # 数据集必须显式给出：零阶侧的 `load_data` 对空串会退回内置身份集，
+    # 静默退回等于「忘了传 --data」变成「那就训身份吧」（算法与数据集无关）。
+    if not (a.data or getattr(a, "conv_data", "") or getattr(a, "dpo_data", "")
+            or getattr(a, "rollouts", "")):
+        raise SystemExit(f"--algo {a.algo}: --data（或 --conv-data/--dpo-data/--rollouts）必须显式给出")
     argv = ["--objective", objective,
             "--gguf", shard, "--pack", pack, "--engine", exe,
             "--expert-profile", prof,
@@ -436,7 +441,7 @@ def build_argv_engine(a, shard: str, pack: str, exe: str, prof: str) -> list[str
     if getattr(a, "conv_data", ""):
         if (a.data or "identity") != "identity":
             raise SystemExit("--conv-data 与 --data 只能给一个：多轮轨迹自带 prompt 与目标")
-        if objective != "ce":
+        if objective not in ("sft", "ce"):
             raise SystemExit(f"--conv-data 目前只服务 SFT（ce）；{a.algo} 要的是"
                              "偏好对（--dpo-data）或带 reward 的轨迹（--rollouts）")
         argv += ["--conv-data", a.conv_data]
@@ -455,6 +460,16 @@ def build_argv_engine(a, shard: str, pack: str, exe: str, prof: str) -> list[str
 
 
 # ---------------------------------------------------------------- 命令拼装
+
+def weights_are_hf(a) -> bool:
+    """这次训练用 HF 目录（而不是 GGUF 分片 + NF4 专家 pack）。
+
+    判据只有一条：显式 --model-backend hf/moefam，或者只给了 --model 没给 --gguf。
+    两处（拼命令 / 打印）必须用同一份判断，否则会印着 GGUF 却训着 HF 目录。
+    """
+    mb = getattr(a, "model_backend", "auto") or "auto"
+    return mb in ("hf", "moefam") or (mb == "auto" and bool(a.model) and not a.gguf)
+
 
 def build_argv(a, shards: list[str], pack: str, tok: str) -> list[str]:
     """反传方法（backward）的参数拼装：sft.py（sft/dpo）与 grpo.py（两段式）。"""
@@ -476,9 +491,24 @@ def build_argv(a, shards: list[str], pack: str, tok: str) -> list[str]:
         argv = ["--model", a.model, "--steps", str(a.steps), "--lr", str(a.lr),
                 "--out", a.out, "--objective", a.algo,
                 "--batch", str(a.batch), "--group", str(a.group)]
+        if getattr(a, "model_backend", "auto") not in (None, "", "auto"):
+            argv += ["--backend", a.model_backend]
         return argv + list(a.rest)
 
-    argv = ["--gguf", *shards, "--pack", pack, "--tokenizer", tok]
+    # 权重来源：显式 --gguf 就是 GGUF；只给 --model 就是 HF 目录（小模型 / 没有 GGUF 的家族）。
+    # 以前这里无条件写死 --gguf，于是统一入口根本到不了 hf/moefam 两条路 —— "训练代码通用"
+    # 只要绕开 train.py 就不算通用。
+    mb = getattr(a, "model_backend", "auto") or "auto"
+    if weights_are_hf(a):
+        if not a.model:
+            raise SystemExit(f"--model-backend {mb} 需要 --model <HF 权重目录>")
+        argv = ["--model", a.model]
+        if mb != "auto":
+            argv += ["--backend", mb]
+    else:
+        argv = ["--gguf", *shards, "--pack", pack, "--tokenizer", tok]
+        if mb != "auto":
+            argv += ["--backend", mb]
     argv += _data_flags(a)
     # 同 build_argv_engine：轮次驱动时不发 --steps，`sft.py` 会按 `--epochs × 行数` 折算。
     if a.steps is not None:
@@ -547,6 +577,7 @@ def _forward_flags(a) -> list[str]:
     for attr, flag in (("pack", "--pack"), ("engine", "--engine"),
                        ("expert_profile", "--expert-profile"),
                        ("model", "--model"), ("tokenizer", "--tokenizer"),
+                       ("model_backend", "--model-backend"),
                        ("engine_pack", "--engine-pack"), ("engine_api", "--engine-api"),
                        ("system_prompt", "--system-prompt"),
                        ("reasoning_effort", "--reasoning-effort")):
@@ -667,8 +698,9 @@ def main() -> int:
                     help=f"怎么动参数：{algos.DEFAULT_METHOD}（默认，引擎前向零阶，"
                          "显存贴住推理基线）｜backward（autograd 反传，梯度精确、显存更高；"
                          "只有带 torch 层的分支有，缺了就退出并指路）")
-    ap.add_argument("--data", default="identity",
-                    help="identity | identity:<词> | jsonl:<路径> | pretrain:<npy>（默认 identity）")
+    ap.add_argument("--data", default="",
+                    help="identity | identity:<词> | jsonl:<路径> | pretrain:<npy>。"
+                         "**必须显式给出**：算法与数据集无关，不预设默认数据集")
     ap.add_argument("--conv-data", default="",
                     help="多轮轨迹 jsonl（每行 messages/tools）：整条转录一次编码，每轮 assistant "
                          "都进 loss，工具调用轮的结构 token 走模板自己的特殊 token。"
@@ -679,7 +711,13 @@ def main() -> int:
                          f" → 兜底「{whoami.FALLBACK}」（见 whoami.py）")
     ap.add_argument("--gguf", nargs="+", default=[],
                     help="模型分片；不给就从启动器配置取（= 桌面快捷方式会起的那个）")
-    ap.add_argument("--model", default="", help="HF 权重目录（--algo grpo 必需）")
+    ap.add_argument("--model", default="", help="HF 权重目录（--algo grpo 必需；"
+                                                 "sft/dpo 给了它就是 HF 路径，不看 --gguf）")
+    ap.add_argument("--model-backend", default="auto",
+                    choices=("auto", "qwen4exp", "moefam", "hf"),
+                    help="模型绑定后端（见 bind.py），转给 sft.py / grpo.py 的 --backend。"
+                         "hf = 任意 AutoModelForCausalLM（0.8B 这类小模型快速实验）；"
+                         "moefam = qwen3.5-moe 家族；qwen4exp = GGUF + NF4 专家 pack")
     ap.add_argument("--pack", default="",
                     help="NF4 专家 pack（默认 <权重目录>/experts_nf4.bin，或 $STRATA_PACK）")
     ap.add_argument("--tokenizer", default="", help="HF tokenizer 目录")
@@ -925,7 +963,8 @@ def main() -> int:
 
     print("=" * 78, flush=True)
     print(f"algo      {a.algo}（目标 {objective}）  method {a.method}  script {script}")
-    print(f"model     {origin}")
+    print(f"model     {a.model}（HF 目录，backend {getattr(a, 'model_backend', 'auto')}）"
+          if weights_are_hf(a) else f"model     {origin}")
     if shard:
         print(f"          {shard}")
         print(f"engine    {exe}")
@@ -933,11 +972,18 @@ def main() -> int:
         print(f"profile   {prof}")
         print(f"context   {a.max_context or 4096}")
     else:
-        for s in shards:
-            print(f"          {s}")
-        print(f"pack      {pack}   vram {os.environ.get('STRATA_VRAM_PACK_GB', '16')} GiB"
-              f"  pin {os.environ.get('STRATA_PIN_GB', '30')} GiB")
-        print(f"tokenizer {tok}")
+        mb = getattr(a, "model_backend", "auto") or "auto"
+        if weights_are_hf(a):
+            # HF 路径没有 GGUF 分片 / 也没有 NF4 专家 pack：把解析出来的引擎默认值印出来
+            # 会让人以为这次训练用的是那两份权重。
+            print("pack      —（HF 路径不用 GGUF 分片与 NF4 专家 pack）")
+            print(f"tokenizer {a.tokenizer or a.model}")
+        else:
+            for s in shards:
+                print(f"          {s}")
+            print(f"pack      {pack}   vram {os.environ.get('STRATA_VRAM_PACK_GB', '16')} GiB"
+                  f"  pin {os.environ.get('STRATA_PIN_GB', '30')} GiB")
+            print(f"tokenizer {tok}")
     budget = (f"steps {a.steps}" if a.steps is not None
               else f"epochs {a.epochs:g} × rows")
     print(f"data      {kind}:{arg}   {budget}  lr {a.lr:g}  seed {a.seed}")

@@ -279,7 +279,10 @@ class BackendInjection(unittest.TestCase):
         import sft
         import inspect
         self.assertIn("cgate.eval_gate", inspect.getsource(sft.eval_gate))
-        self.assertIs(sft.IDENTITY_QS, cgate.IDENTITY_QS, "问法列表必须是同一个对象")
+        # 2026-12-02：固定问法不再由训练器硬编码（指定数据集与算法无关），改由 `--eval-qs`
+        # 由调用方给出；测试改为守住「训练器上不挂数据集问法」这件事本身。
+        self.assertFalse(hasattr(sft, "IDENTITY_QS"), "问法列表不该再挂在训练器上")
+        self.assertIn("--eval-qs", inspect.getsource(sft))
 
     def test_mezo_reexports_chat_helpers(self):
         """零阶线用的模板/tokenizer 必须是 common 的同一份实现（不是自己又写一遍）。"""

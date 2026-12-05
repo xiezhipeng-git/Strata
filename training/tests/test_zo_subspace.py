@@ -313,5 +313,35 @@ class TestLozoMode(unittest.TestCase):
             Mezo(LAYOUT, LAYERS, subspace=4, subspace_mode="bogus")
 
 
+class TestCliNoiseIsNotFalsy(unittest.TestCase):
+    """`--zo-subspace-noise 0` 必须真的是 0（纯子空间）。
+
+    2026-12-05 事故：转发时写的是 `float(getattr(args, "zo_subspace_noise", 0.2) or 0.2)`，
+    0 是假值 ⇒ 被静默翻回 0.2。子空间外的分量正是「杂散位移」，而杂散位移是零阶
+    唯一致害项 ⇒ 这个边界值被吞掉，等于让「纯子空间」这个配置根本表达不出来，
+    而且只在 estimator 那一行日志里显示成 `noise 0.2`（和「静默换起点」同型）。
+    """
+
+    def test_zero_is_preserved(self):
+        import argparse
+
+        import mezo
+
+        self.assertEqual(mezo.subspace_noise_of(argparse.Namespace(zo_subspace_noise=0.0)), 0.0)
+        self.assertEqual(mezo.subspace_noise_of(argparse.Namespace(zo_subspace_noise=0)), 0.0)
+
+    def test_nonzero_and_missing_fall_back_as_documented(self):
+        import argparse
+
+        import mezo
+
+        self.assertAlmostEqual(
+            mezo.subspace_noise_of(argparse.Namespace(zo_subspace_noise=0.35)), 0.35)
+        # 缺属性 / None 才是「没给」，此时回落到默认 0.2
+        self.assertAlmostEqual(mezo.subspace_noise_of(argparse.Namespace()), 0.2)
+        self.assertAlmostEqual(
+            mezo.subspace_noise_of(argparse.Namespace(zo_subspace_noise=None)), 0.2)
+
+
 if __name__ == "__main__":
     unittest.main()

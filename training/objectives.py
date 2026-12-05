@@ -301,27 +301,63 @@ def fallback_group_indices(rewards, group_size: int) -> list[int]:
     return out
 
 
-def grpo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
-              tis=None, denom: float | None = None):
-    """裁剪代理目标，返回 `(loss, stats)`；loss 保留计算图。
+def pg_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
+            tis=None, denom: float | None = None, *,
+            ratio_scope: str = "token", norm: str = "token"):
+    """策略梯度代理目标的**唯一实现** —— GRPO / GSPO / LUSPO 是它的三个点。
 
-        ratio  = exp(logp − old_logp)
-        L      = − Σ w · min(ratio·A, clip(ratio, 1−ε⁻, 1+ε⁺)·A) / Σ w
+    合并的理由（2026-12-03，用户口径）：GRPO → GAPO → GSPO → LUSPO 每加一个算法就
+    多一条分支（文件、CLI、测试、评测臂各一份），而它们改的其实是同一个式子的两个
+    自由度。分叉的代价不是代码行数，是「同一个问题在不同分支上得出互相矛盾的结论」，
+    以及「最强的那条得靠人记住哪几条特性可以叠」。这里把两个自由度显式化：
 
-    `w` = mask × (TIS 权重)。`norm="seq"` 时先按行求平均再对行求平均（旧行为），
-    默认 `"token"` 是 DAPO 口径：所有有效 token 一起平均，长短回答权重相同。
+        ratio_scope="token"  ratio_t = exp(logp_t − old_t)                  （GRPO）
+        ratio_scope="seq"    s_i = exp(mean_t(logp_t − old_t))，逐 token 复制（GSPO）
+        norm="token"         L = −Σ_t obj / T        （逐 token 平均，DAPO 口径）
+        norm="seq"           L = −Σ_i (Σ_t obj / |y_i|) / G   （序列内先平均 → 跨序列）
+        norm="seq_count"     L = −Σ_i Σ_t obj / G    （LUSPO：分母只数序列）
 
-    `tis` 必须是**已 detach 的常数**（调用方算好）：它修的是「生成分布 ≠ 训练分布」，
-    不是策略更新，混进求导会把量化差当梯度学。
+    历史命名的对应关系（逐个可复现，数值不变）：
+        grpo_loss(cfg.norm="token")  = pg_loss(ratio="token", norm="token")
+        grpo_loss(cfg.norm="seq")    = pg_loss(ratio="token", norm="seq")
+        gspo_loss()                  = pg_loss(ratio="seq",   norm="seq")
+        luspo_loss()                 = pg_loss(ratio="seq",   norm="seq_count")
 
-    `denom` 是**整批**的分母，逐条 backward 时必须传 —— 否则每条各除自己那条的
-    token 数再相加，等于把归一化从「全局」偷偷换成了「逐条平均」，两者的梯度不同。
-    token 口径传总 token 数，seq 口径传活着的轨迹条数。
+    「长度偏置」在这张表里是可读的：`norm="seq"` 的梯度带 1/|y_i|（长回答被稀释 ⇒
+    越训越短），`norm="seq_count"` 与它精确抵消（LUSPO 就是这一格）；`ratio_scope`
+    决定裁剪是在 token 上做还是整条序列一个比 —— 后者对长推理更稳（GSPO 的动机）。
+
+    加新变体 = 选一格（或再加一个 norm 分支），**不再加算法文件**。
     """
     cfg = cfg or GrpoCfg()
+    if ratio_scope not in ("token", "seq"):
+        raise ValueError(f"ratio_scope 必须是 token|seq，得到 {ratio_scope!r}")
+    if norm not in ("token", "seq", "seq_count"):
+        raise ValueError(f"norm 必须是 token|seq|seq_count，得到 {norm!r}")
     xp = _xp(logp, mask)
-    ratio = xp.exp(logp - old_logp)
     m = _as_number_mask(mask)
+
+    if ratio_scope == "seq":
+        neg_kl = logp - old_logp
+        lens = _cmin(_sum(m, -1), 1.0)
+        seq_neg_kl = _sum(neg_kl * m, -1) / lens          # (N,) 或标量
+        if _is_torch(logp):
+            # 前向值 = seq_neg_kl（logp−logp=0），梯度只保留当前策略项（GSPO 的 sg 技巧）
+            log_s = logp - logp.detach() + seq_neg_kl.detach().reshape(seq_neg_kl.shape + (1,))
+        else:
+            # 标量（单条，mezo 的形状）原样广播；数组补一个尾轴对齐 (N,T)
+            sg = (np.reshape(seq_neg_kl, np.shape(seq_neg_kl) + (1,))
+                  if np.ndim(seq_neg_kl) else seq_neg_kl)
+            log_s = neg_kl * 0.0 + sg
+        ratio = xp.exp(_cmin_max(log_s, 10.0))
+        # 优势可以是逐序列的 (N,)，也可以已经铺成 (N,T)；前者补一个尾轴
+        nd_a = adv.dim() if _is_torch(adv) else np.ndim(adv)
+        nd_l = logp.dim() if _is_torch(logp) else np.ndim(logp)
+        if nd_l == 2 and nd_a == 1:
+            adv = adv.unsqueeze(-1) if _is_torch(adv) else adv[..., None]
+    else:
+        ratio = xp.exp(logp - old_logp)
+
     unclipped = ratio * adv
     clipped = xp.clip(ratio, 1.0 - cfg.clip_low, 1.0 + cfg.clip_high) * adv
     obj = xp.minimum(unclipped, clipped)
@@ -336,11 +372,18 @@ def grpo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
     # 分母恒为**token 数**，不能是 w 的和：TIS 权重同时进分子分母时整体缩放会被约掉，
     # 「cap=2」就等于没写（这一条是被单测抓出来的）。加权平均 = 加权和 / 真实 token 数。
 
-    if cfg.norm == "seq":
+    if norm == "seq":
         per_seq = _sum(obj * w, -1) / _cmin(_sum(m, -1), 1e-6)
         live = _as_float(_sum(m, -1) > 0)
         d = float(denom) if denom else float(_cmin(_sum(live), 1e-6))
         loss = -_sum(per_seq * live) / d
+    elif norm == "seq_count":
+        if denom is not None:
+            d = float(denom)
+        else:                                          # 没给就按「有效序列数」
+            live = _as_float(_sum(m, -1) > 0)
+            d = float(_cmin(_sum(live), 1.0))
+        loss = -_sum(obj * w) / d
     else:
         d = float(denom) if denom else float(_cmin(_sum(m), 1e-6))
         loss = -_sum(obj * w) / d
@@ -354,9 +397,34 @@ def grpo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
             # 报**实际生效**的权重（已 clamp），不是原始 ratio —— 否则看不出 cap 有没有压到
             "tis": _scalar(_sum(w) / _cmin(_sum(m), 1e-6)),
             "tokens": int(_sum(m)),
+            "seqs": int(_sum(_as_float(_sum(m, -1) > 0))),
             "adv_abs": _scalar(_sum(_abs(adv) * m) / _cmin(_sum(m), 1e-6)),
         }
     return loss, stats
+
+
+def grpo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
+              tis=None, denom: float | None = None):
+    """裁剪代理目标，返回 `(loss, stats)`；loss 保留计算图。
+
+        ratio  = exp(logp − old_logp)                       （token 级）
+        L      = − Σ w · min(ratio·A, clip(ratio, 1−ε⁻, 1+ε⁺)·A) / Σ w
+
+    `w` = mask × (TIS 权重)。`norm="seq"` 时先按行求平均再对行求平均（旧行为），
+    默认 `"token"` 是 DAPO 口径：所有有效 token 一起平均，长短回答权重相同。
+
+    `tis` 必须是**已 detach 的常数**（调用方算好）：它修的是「生成分布 ≠ 训练分布」，
+    不是策略更新，混进求导会把量化差当梯度学。
+
+    `denom` 是**整批**的分母，逐条 backward 时必须传 —— 否则每条各除自己那条的
+    token 数再相加，等于把归一化从「全局」偷偷换成了「逐条平均」，两者的梯度不同。
+    token 口径传总 token 数，seq 口径传活着的轨迹条数。
+
+    实现只有一份（`pg_loss`）：这个函数 = `pg_loss(ratio_scope="token", norm=cfg.norm)`。
+    """
+    cfg = cfg or GrpoCfg()
+    return pg_loss(logp, old_logp, adv, mask, cfg, tis, denom,
+                   ratio_scope="token", norm=("seq" if cfg.norm == "seq" else "token"))
 
 
 # ---------------------------------------------------------------- GSPO / LUSPO
@@ -388,58 +456,22 @@ def luspo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
 
     `denom` 是**整批的序列数 G**（逐条 backward 时必须传；一条一次就是 1）。
     与 grpo_loss 的 `denom=token 数` 不是同一个量：这正是长度无偏的实现位置。
+
+    实现只有一份：`pg_loss(ratio_scope="seq", norm="seq_count")`。
     """
-    cfg = cfg or GrpoCfg()
-    xp = _xp(logp, mask)
-    m = _as_number_mask(mask)
-    neg_kl = logp - old_logp
-    lens = _cmin(_sum(m, -1), 1.0)
-    seq_neg_kl = _sum(neg_kl * m, -1) / lens          # (N,) 或标量
+    return pg_loss(logp, old_logp, adv, mask, cfg, tis, denom,
+                   ratio_scope="seq", norm="seq_count")
 
-    if _is_torch(logp):
-        # 前向值 = seq_neg_kl（logp−logp=0），梯度只保留当前策略项（GSPO 的 sg 技巧）
-        log_s = logp - logp.detach() + seq_neg_kl.detach().reshape(seq_neg_kl.shape + (1,))
-    else:
-        # 标量（单条，mezo 的形状）原样广播；数组补一个尾轴对齐 (N,T)
-        sg = np.reshape(seq_neg_kl, np.shape(seq_neg_kl) + (1,)) if np.ndim(seq_neg_kl) else seq_neg_kl
-        log_s = neg_kl * 0.0 + sg
-    s = xp.exp(_cmin_max(log_s, 10.0))
 
-    # 优势可以是逐序列的 (N,)，也可以已经铺成 (N,T)；前者补一个尾轴
-    nd_a = adv.dim() if _is_torch(adv) else np.ndim(adv)
-    nd_l = logp.dim() if _is_torch(logp) else np.ndim(logp)
-    if nd_l == 2 and nd_a == 1:
-        adv = adv.unsqueeze(-1) if _is_torch(adv) else adv[..., None]
+def gspo_loss(logp, old_logp, adv, mask, cfg: GrpoCfg | None = None,
+              tis=None, denom: float | None = None):
+    """GSPO（序列级 ratio、序列内先平均）：`pg_loss(ratio_scope="seq", norm="seq")`。
 
-    unclipped = s * adv
-    clipped = xp.clip(s, 1.0 - cfg.clip_low, 1.0 + cfg.clip_high) * adv
-    obj = xp.minimum(unclipped, clipped)
-
-    use_tis = tis is not None and cfg.tis_cap > 0
-    if use_tis:
-        t = tis.detach() if _is_torch(tis) else tis
-        w = m * _cmin_max(t, cfg.tis_cap)
-    else:
-        w = m
-
-    if denom is not None:
-        d = float(denom)
-    else:                                              # 没给就按「有效序列数」
-        live = _as_float(_sum(m, -1) > 0)
-        d = float(_cmin(_sum(live), 1.0))
-    loss = -_sum(obj * w) / d
-
-    with _nograd():
-        clip_frac = _scalar(_sum(_as_float(unclipped > clipped) * m) / _cmin(_sum(m), 1e-6))
-        stats = {
-            "ratio": _scalar(_sum(s * m) / _cmin(_sum(m), 1e-6)),
-            "clip_frac": clip_frac,
-            "tis": _scalar(_sum(w) / _cmin(_sum(m), 1e-6)),
-            "tokens": int(_sum(m)),
-            "seqs": int(_sum(_as_float(_sum(m, -1) > 0))),
-            "adv_abs": _scalar(_sum(_abs(adv) * m) / _cmin(_sum(m), 1e-6)),
-        }
-    return loss, stats
+    历史上这条没单独实现过（只在 luspo 的注释里作为「差一行」的对照）。现在它免费：
+    同一个函数换一格。1/G 的分母 + 序列内 /|y_i| 就是 length collapse 的成因。
+    """
+    return pg_loss(logp, old_logp, adv, mask, cfg, tis, denom,
+                   ratio_scope="seq", norm="seq")
 
 
 def _cmin_max(x, hi):

@@ -86,6 +86,13 @@ def eval_step(trainer, succ_rows, t_train0: float, step: int | None = None,
         msg += f"; margin {m:+.3f}（{frac:.0%} 对为正）"
     msg += (f"; gen: {text[:160]!r}" if text else "")
     print(msg, flush=True)
+    # 给在线预检留读数（mezo 的 --preflight-abort 用）：Δlogp = lp_now − lp0，步号取本次评测。
+    # 只挂属性、不改任何已有行为；没有预检的调用方读不到也无害。
+    try:
+        trainer._probe_readings = list(getattr(trainer, "_probe_readings", [])) + [
+            (int(step or 0) + 1, float(lp_now) - float(trainer.lp0))]
+    except Exception:
+        pass
     trainer.sink.eval(round=rnd, step=step, tag="probe", lp=lp_now, ce=ce_now,
                       lp0=trainer.lp0, ce0=trainer.ce0, gen=text[:200] if text else None)
     if succ_rows is None:

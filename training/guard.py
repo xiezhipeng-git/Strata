@@ -447,6 +447,103 @@ def should_hard_stop(cap_drift: float, cap_stop: float) -> bool:
     return cap_drift > cap_stop
 
 
+class CapGuard:
+    """能力约束步闸 —— `gate_verdict` 的在线版：不等到收尾挑 checkpoint，而是每步判。
+
+    `gate_verdict` 修的是「存哪个参数」：训练照跑，最后回退到 best。它挡不住
+    「越界之后继续在里面走」—— 2026-12-03 的 35B 复盘就是这个形状：capΔ 越过容差后
+    还跑了 2000 步，等收尾回退时 best 已经是越界前的旧点，等于白训。
+    `CapGuard` 把这条线提前到**每一步**：本步读数越界就 `reject`（调用方回退到上一个
+    通过点、并把步长乘 `trust`），所以参数永远不会离可行域更远。
+
+    两种方法共用同一份判据，差别只在「读数从哪来」：
+      * 零阶：`L(θ±εz)` 已经算过，cap 在同一批前向里顺带算 ⇒ 读数免费，可每步判；
+      * 反传：没有免费的探测点，按 `--cap-every` 周期评一次，判据完全相同。
+
+    阈值语义与 `gate_verdict` 一致：`drift > tol` 才越界（边界值放行）。`tol` 的单位是
+    nats/token，锚集上的平均 CE —— 与 `--cap-tol` 同量纲，可以直接比。
+    """
+
+    def __init__(self, cap0: float | None = None, tol: float = 0.05, stop: float | None = None,
+                 shrink: float = 0.6, grow: float = 1.02,
+                 floor: float = 0.05, patience: int = 8):
+        if tol <= 0:
+            raise ValueError(f"cap-tol 必须 > 0（收到 {tol}）；关掉护栏请别造 CapGuard")
+        if not 0.0 < shrink < 1.0:
+            raise ValueError(f"shrink 要在 (0,1)（收到 {shrink}）")
+        if not 1.0 <= grow:
+            raise ValueError(f"grow 要 ≥ 1（收到 {grow}）")
+        if not 0.0 < floor <= 1.0:
+            raise ValueError(f"floor 要在 (0,1]（收到 {floor}）")
+        self.cap0 = None if cap0 is None else float(cap0)
+        self.tol = float(tol)
+        self.stop_at = None if stop is None else float(stop)
+        self.shrink = float(shrink)
+        self.grow = float(grow)
+        self.floor = float(floor)
+        self.patience = max(1, int(patience))
+        self.trust = 1.0            # 乘在步长上；越界就缩，连续通过再慢慢放回
+        self.best = self.cap0
+        self.last = self.cap0
+        self.drift = 0.0
+        self.n_accept = 0
+        self.n_reject = 0
+        self.rejects = 0            # 连续越界次数
+        self.stuck = False          # 连续越界超过 patience：小步也过不去，停下来查
+
+    def calibrate(self, cap: float) -> None:
+        """定基线：θ₀ 处读到的能力 CE。之后所有 drift 都是相对它。
+
+        刻意不随训练漂移（不做「滚动基线」）：滚动基线会让「每步都坏一点」永远合规，
+        而那正是要阻挡的形状。基线只由 `--resume` 的起点决定。
+        """
+        self.cap0 = float(cap)
+        self.best = self.cap0
+        self.last = self.cap0
+        self.drift = 0.0
+
+    def observe(self, cap: float, step: int | None = None) -> str:
+        """喂一次能力读数，返回 'accept' | 'reject' | 'stop'。
+
+        调用方契约：
+          * `accept` ⇒ 本步参数可以留，并且**现在**把 θ 快照成「上一个通过点」；
+          * `reject` ⇒ 回退到那份快照，`self.trust` 已缩好，下一步按它缩步长
+            （连续到 `patience` 次时 `self.stuck` 置位：参数停在墙上，冻结而不是中止）；
+          * `stop`   ⇒ 越过硬顶，回退后收工。
+        """
+        self.last = float(cap)
+        if self.cap0 is None:              # 还没定基线：这一次就是基线
+            self.calibrate(self.last)
+            return "accept"
+        self.drift = self.last - self.cap0
+        if self.stop_at is not None and self.drift > self.stop_at:
+            self.n_reject += 1
+            self.rejects += 1
+            self.trust = max(self.floor, self.trust * self.shrink)
+            return "stop"
+        if self.drift > self.tol:
+            self.n_reject += 1
+            self.rejects += 1
+            self.trust = max(self.floor, self.trust * self.shrink)
+            if self.rejects >= self.patience:
+                # 连续越界到「小步也过不去」= 参数已经停在可行域的墙上。这里**不**收工：
+                # 冻结是一个合法结局（θ 不动就没有新伤害），而中止会把「护栏太紧」误报成
+                # 「训练崩了」。2026-12-03 实测：tol 0.05 时 253 步就撞墙并停，读数只剩
+                # +6.2 nats，而翻口要 +40 —— 那次中止把「边界在哪」这个信息也一起丢了。
+                self.stuck = True
+            return "reject"
+        self.n_accept += 1
+        self.rejects = 0
+        self.best = self.last if self.best is None else min(self.best, self.last)
+        self.trust = min(1.0, self.trust * self.grow)
+        return "accept"
+
+    def line(self) -> str:
+        """一行日志：读数、漂移、步长系数、累计次数（收尾表格用同一份）。"""
+        return (f"cap {self.last:.4f} nats/tok  Δ {self.drift:+.4f} / tol {self.tol:g}"
+                f"  trust {self.trust:.2f}  accept {self.n_accept} reject {self.n_reject}")
+
+
 # ---- 生成体检 ----
 
 GEN_MAX_NEW = 24          # 每条生成探针贪心生成的 token 上限（训练路径 decode ~2 tok/s，别贪长）

@@ -172,7 +172,10 @@ class EngineHttpWiringTest(unittest.TestCase):
         import tempfile
         from unittest import mock
         work = tempfile.mkdtemp(prefix="mezo-online-")
+        # `--data` 必须显式给：2026-12-02 起 mezo 不再预设数据集（默认曾是 identity），
+        # 这条测试验的是 transport 选择，不该顺带依赖那个默认值。
         argv = ["mezo.py", "--pack", "p", "--gguf", "g", "--work", work,
+                "--data", "jsonl:d.jsonl",
                 "--serve-url", "http://127.0.0.1:1", "--steps", "0"]
         geom = {"block_count": 1, "embedding_length": 8, "full_attention_interval": 1}
         # main() 现在把 system / reasoning_effort 一起传给 load_template（渲染契约），

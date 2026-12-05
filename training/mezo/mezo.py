@@ -120,10 +120,8 @@ from zo.optim import (Mezo, theta_norms, rel_cap_would_selflock,  # noqa: E402
                       direction_hint)
 from common.chat import (load_template, load_tokenizer, load_transcript_template,
                          template_thinks)
-from common.data import (IDENTITY_ROWS, SYSTEM_IDENTITY, THINK_EN, THINK_GEN_EN, THINK_GEN_ZH,
-                         THINK_ZH,
-                         builtin_data, dataset_thinks, load_conversations, load_data, load_dpo,
-                         load_rollouts, with_thinking)
+from common.data import (builtin_data, dataset_thinks, expand_system_prompt, load_conversations,
+                         load_data, load_dpo, load_rollouts, with_thinking)
 from common.encode import answer_seg, enc_answer, enc_transcript, engine_keep, eos_id, name_logprob
 from common.lora import (adapter_layout, init_theta, read_adapter, read_adapter_alpha,
                          read_adapter_rank, read_geometry, scope_line, write_adapter)
@@ -135,6 +133,26 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tools"))
 from gguf_writer import GGUFWriter, _Tensor  # noqa: E402
+
+
+def graded_slots_from(rows: list[dict], spec: str = "") -> list[str] | None:
+    """graded 评分要检查的事实槽位：`--graded-slots a,b` 优先，否则取数据行的 `must_include`。
+
+    这里是本文件与「评什么」唯一的接口，且只认**数据自己声明的字段** —— 算法侧不该
+    知道哪个数据集叫 identity、事实是哪些词。返回 None 表示不产出 graded 读数。
+    """
+    if spec:
+        out = [s.strip() for s in spec.split(",") if s.strip()]
+        return out or None
+    seen: set[str] = set()
+    out: list[str] = []
+    for r in rows or []:
+        for s in (r.get("must_include") or []):
+            s = str(s)
+            if s not in seen:
+                seen.add(s)
+                out.append(s)
+    return out or None
 
 
 
@@ -171,12 +189,21 @@ class EngineMezo:
         # 量 CE 用非思考模板：与「答案就是一句话」的训练/采样口径一致
         system = getattr(args, "system_prompt", "") or ""
         effort = getattr(args, "reasoning_effort", "") or None
-        self.render_off = (load_template(args.pack, enable_thinking=False, system=system,
-                                         reasoning_effort=effort)
-                           if template_thinks(render) else render)
+        # torch 后端的两条通道来自模型自己的 chat_template（`hf_renderers`），没有 pack 可读 ——
+        # 用 load_template(args.pack) 会在 pack 为空时崩，也会把另一套 vocab 的模板混进来。
+        _hf = getattr(args, "_hf_renders", None)
+        self.render_off = _hf["think_off"] if _hf else (
+            load_template(args.pack, enable_thinking=False, system=system,
+                          reasoning_effort=effort)
+            if template_thinks(render) else render)
         # `--think-targets auto`：**按数据判**要不要让模型先写思考段，且必须在建 eval_render
         # 之前定下来 —— 评测与训练必须走同一条模板，这条判错两组读数就不是同一个位置。
         self.think_mode = self._resolve_think_mode(args)
+        if _hf and self.think_mode != "off":
+            # 目标里带思考段 ⇒ 编码与评测都该站在 think_on 那条 prompt 上（同一后端同一模板族，
+            # 只是开关不同；引擎那条路的等价物是 load_template(enable_thinking=True)）。
+            self.render = _hf["think_on"]
+            render = self.render
         # 评测/探针走**哪条通道**必须与训练目标一致，否则量的是模型从没被监督过的位置。
         # 2026-11-14 实测：`--think-targets off`（只训纯答案）时，评测仍用思考模板
         # （prompt 以 `<think>` 收尾，模板默认 reasoning_effort='xhigh'），而身份答案在
@@ -251,6 +278,163 @@ class EngineMezo:
 
     def anchor_weight(self) -> float:
         return float(getattr(self.args, "anchor_weight", 0.0) or 0.0)
+
+    # ---- 能力护栏（与反传侧共用 guard.CapGuard） ----------------------------
+    def init_cap_guard(self) -> None:
+        """`--cap-data`：装载能力锚集，建护栏实例。
+
+        为什么零阶要这份东西（2026-12-03 复盘）：`--theta-max-rel` 只管「走多远」，
+        `gate_verdict` 只在反传侧、且只在收尾挑 checkpoint。零阶的失败形状是
+        「loss 一路降、能力一路掉」，中间没有任何一步知道自己已经越界。
+        锚集把能力变成**每步都能读一个标量**：同一批前向里顺手算出来的 CE，
+        不需要额外 SCORE ⇒ 零阶的护栏是免费的（torch 后端尤其如此）。
+
+        锚集的选取原则：**与训练任务不同族、答案形态与推理时一致**。身份训练用
+        数学/数独题当锚，锚的是「长推理还能不能正常收尾」，不是「答案字面对不对」。
+        """
+        self.cap_items: list[dict] = []
+        self.cap_guard = None
+        path = str(getattr(self.args, "cap_data", "") or "")
+        if not path:
+            return
+        rows = load_data(path, "")
+        if not rows:
+            raise SystemExit(f"--cap-data {path} 是空的：护栏没有锚就等于没有")
+        k = int(getattr(self.args, "cap_rows", 0) or 0)
+        if k > 0:
+            step = max(1, len(rows) // k)
+            rows = rows[::step][:k]
+        items = []
+        for q, a in rows:
+            seq, plen = enc_answer(self.tok, self.render_off, q, a, eos=self.eos)
+            items.append({"seq": seq, "start": plen})
+        n_tok = sum(len(it["seq"]) - it["start"] for it in items)
+        self.cap_items = items
+        self.cap_guard = guard.CapGuard(tol=float(self.args.cap_tol or 0.05),
+                                       stop=(float(self.args.cap_hard) or None
+                                             if getattr(self.args, "cap_hard", 0.0) else None))
+        self._cap_scale = 1.0                  # 乘在 step-max 上（护栏的 trust）
+        self._cap_snap = None                  # 上一个通过点的 θ 快照
+        self._cap_ce: float | None = None      # 最近一次读数（loss_at 里顺手算的）
+        self._cap_stop_reason = ""
+        print(f"cap-guard: {len(items)} 条锚，{n_tok} 个监督 token，"
+              f"读数 {str(getattr(self.args, 'cap_read', 'mean') or 'mean')}"
+              f"（末 {int(getattr(self.args, 'cap_tail', 8) or 8)} token = tail 口径），"
+              f"tol {self.cap_guard.tol:g} nats/tok"
+              + (f"，硬顶 {self.cap_guard.stop_at:g}" if self.cap_guard.stop_at else "")
+              + f"，每 {int(self.args.cap_every or 1)} 步判一次", flush=True)
+
+    def cap_due(self) -> bool:
+        """本步要不要读能力（`--cap-every` 周期；默认 1 = 每步，零阶免费）。"""
+        if not getattr(self, "cap_items", None) or self.cap_guard is None:
+            return False
+        every = int(getattr(self.args, "cap_every", 1) or 1)
+        return every <= 1 or getattr(self, "_zo_step_n", 0) % every == 0
+
+    def cap_ce_of(self, slps: list, items: list[dict]) -> float | None:
+        """锚行 logp → nats/token。`--cap-read` 决定护栏**读哪个数**，三个读数一次算完。
+
+        * `mean` 整行平均（历史默认；旧脚本的 `--cap-tol` 全是按它标的）
+        * `tail` 每行末 `--cap-tail`（默认 8）个 token 的平均
+        * `eos`  末 token（EOS）的 −logp，即「会不会停」
+
+        为什么要有得选（2026-12-04 实测，同一批 15 条**已知**臂，锚 = sud4_24 全 24 行、
+        408 个监督 token；无害 = sud4 ≥ 6/24，有害 = sud4 ≤ 4/24）：
+
+        | 读数 | 无害臂 Δ 范围 | 有害臂 Δ 范围 | 能分开吗 |
+        |---|---|---|---|
+        | mean | −0.029 ~ +0.114 | +0.112 ~ +1.413 | ✗ 重叠 0.002（k0.5 vs tol015） |
+        | tail | −0.024 ~ +0.057 | +0.043 ~ +0.605 | ✗ 重叠 0.014（tol010 vs tol015/025） |
+        | eos  | −0.019 ~ +0.063 | −0.069 ~ +0.090 | ✗ 完全重叠 |
+
+        **三个读数都分不开**，而且失败点很集中：破坏分离的是 `gfl_tol015` / `gfl_tol025`
+        —— 它们是**带着 `--cap-tol 0.15 / 0.25` 训出来的**。锚 CE 被护栏压在容差内
+        （tail 只有 +0.046 / +0.043，比无害的 tol010 的 +0.057 还低），sud4 却掉到 1/24 与 3/24。
+
+        去掉这 3 条护栏臂后 tail 分离得很干净（无害 ≤+0.051，有害 ≥+0.145，间隔 0.094），
+        但那 12 条都是**无护栏**训出来的臂 —— 也就是说 tail 只在「没有护栏干预」时是有效
+        代理，一旦护栏开始按它裁步长，它就不再代表能力了（Goodhart：读数被优化，伤害照旧）。
+
+        所以结论是**锚 CE 护栏不能保证无害**，不是「换个读数就行」：
+        侧伤的形态是生成契约破坏（不写 `Answer:` 行、到预算不 EOS），teacher-forced 的锚 CE
+        看不见它 —— 与 2026-12-03「判据不是分数，是输出契约」同一条。要在线护住它，得在
+        护栏里做**生成**探测（几条锚题的 `Answer:` 出现率 + finish 分布），不是再换一个 CE 口径。
+
+        取行口径（2026-12-04 修）：这里用 `rows[::step][:k]` 等距取，与 `capce.py` 曾用的
+        `pairs[:rows]` 不一致 ⇒ 当时「tail 能分开、间隔 0.02」的结论是**取行不同造成的伪影**，
+        已按等距取行重测并改写本段。离线复算必须与本文件逐字同尺。
+        """
+        read = str(getattr(self.args, "cap_read", "mean") or "mean")
+        k_tail = max(1, int(getattr(self.args, "cap_tail", 8) or 8))
+        total, ntok = 0.0, 0
+        tail, ntail = 0.0, 0
+        eos, neos = 0.0, 0
+        for it, slp in zip(items, slps):
+            seg = answer_seg(it, slp)
+            if not seg.size:
+                continue
+            total += -float(np.sum(seg))
+            ntok += int(seg.size)
+            k = min(k_tail, int(seg.size))
+            tail += -float(np.sum(seg[-k:]))
+            ntail += k
+            eos += -float(seg[-1])
+            neos += 1
+        self._cap_mean = total / ntok if ntok else None
+        self._cap_tail = tail / ntail if ntail else None
+        self._cap_eos = eos / neos if neos else None
+        if read == "tail":
+            return self._cap_tail
+        if read == "eos":
+            return self._cap_eos
+        return self._cap_mean
+
+    def cap_readings(self) -> str:
+        """三个读数的一行文本（护栏日志与收尾表格共用，免得只留被选中的那个）。"""
+        def f(v):
+            return "n/a" if v is None else f"{v:.4f}"
+        return f"mean {f(getattr(self, '_cap_mean', None))} / tail {f(getattr(self, '_cap_tail', None))}" \
+               f" / eos {f(getattr(self, '_cap_eos', None))}"
+
+    def calibrate_cap(self) -> None:
+        """在 θ₀ 处读一次基线（cap0 = 起点能力），护栏的容差是相对它对标的。"""
+        if not getattr(self, "cap_items", None) or self.cap_guard is None:
+            return
+        slps = self._score_rows([it["seq"] for it in self.cap_items],
+                                [None] * len(self.cap_items), 0.0)
+        ce = self.cap_ce_of(slps, self.cap_items)
+        self.cap_guard.calibrate(ce)
+        print(f"cap-guard: θ₀ 锚 CE {ce:.4f} nats/tok（容差 {self.cap_guard.tol:g} ⇒ "
+              f"上限 {ce + self.cap_guard.tol:.4f}）"
+              f"  [{self.cap_readings()}]", flush=True)
+
+    def cap_guard_step(self, theta: dict, layers: list) -> str:
+        """一步之后判一次：'accept' / 'reject'（已回退）/ 'stop'。
+
+        `reject` 时把 θ 恢复成上一个通过点 —— 不是「下一步小心点」，是**撤销**。
+        这是 `gate_verdict` 做不到的事：它只能在末尾回退，而回退点可能已经是坏了很久的旧点。
+        """
+        if getattr(self, "cap_guard", None) is None or self._cap_ce is None:
+            return "hold"
+        v = self.cap_guard.observe(self._cap_ce)
+        self._cap_scale = self.cap_guard.trust
+        if v == "accept":
+            self._cap_snap = {l: {w: (np.array(a, copy=True), np.array(b, copy=True))
+                                  for w, (a, b) in theta[l].items()} for l in layers}
+        elif self._cap_snap is not None:
+            for l in layers:
+                for w, (a, b) in self._cap_snap[l].items():
+                    theta[l][w] = (np.array(a, copy=True), np.array(b, copy=True))
+        if v == "stop":
+            self._cap_stop_reason = "锚 CE 越过硬顶"
+        elif self.cap_guard.stuck and not getattr(self, "_cap_stuck_warned", False):
+            self._cap_stuck_warned = True
+            print(f"  cap-guard: 连续越界到卡死（trust 到底 {self.cap_guard.trust:.2f}）——"
+                  f"参数停在可行域的墙上，继续冻结（不中止）。这本身是结论：这条数据形态"
+                  f"要到 +{self.cap_guard.tol:g} 以上的漂移才能学会，护栏拦住了它",
+                  flush=True)
+        self._cap_ce = None
+        return v
 
     def prepare_selection(self) -> None:
         """标记「起点答错」的答案 token（`--select-tokens excess`）。只有 ce 用得上。
@@ -522,7 +706,9 @@ class EngineMezo:
                    step_max=getattr(args, "zo_step_max", 0.0) or 0.0,
                    one_point=bool(getattr(args, "zo_one_point", False)),
                    subspace=getattr(args, "zo_subspace", 0) or 0,
-                   subspace_noise=float(getattr(args, "zo_subspace_noise", 0.2) or 0.2),
+                   # `or 0.2` 会把 `--zo-subspace-noise 0`（纯子空间）静默翻回 0.2，
+                   # 见 subspace_noise_of 的说明。
+                   subspace_noise=subspace_noise_of(args),
                    subspace_mode=getattr(args, "zo_subspace_mode", "lozo"),
                    subspace_refresh=getattr(args, "zo_subspace_refresh", 50) or 50)
         # residual-feedback 的 `prev_loss` 是**跨步状态**，但 Mezo 实例在这里每步重建
@@ -572,6 +758,14 @@ class EngineMezo:
             _snap = {l: {w: (np.array(a, copy=True), np.array(b, copy=True))
                          for w, (a, b) in theta[l].items()} for l in layers}
         out = opt.step(theta, vel, lr, loss_fn, rng, step_max=self._step_max_at(lr))
+        # 能力护栏：本步的锚 CE 已经随 loss_fn 的前向算出来了（`loss_at` 顺手记的），
+        # 这里只判。reject 时 θ 被撤销回上一个通过点 —— 越界后的步不进参数。
+        if self.cap_due() and self._cap_ce is not None:
+            _cv = self.cap_guard_step(theta, sorted(self.layout))
+            _ev = int(getattr(self.args, "cap_print_every", 100) or 0)
+            if _cv != "accept" or (_ev > 0 and (getattr(self, "_zo_step_n", 0) + 1) % _ev == 0):
+                print(f"  cap-guard: {self.cap_guard.line()}  → {_cv}"
+                      f"  [{self.cap_readings()}]", flush=True)
         self._zo_diag = getattr(opt, "diag", {})   # 只读旁路，优化器状态不因它改变
         self._zo_prev_g = getattr(opt, "_prev_g", None)
         if do_ref:
@@ -621,15 +815,33 @@ class EngineMezo:
         的 155×），保持集 8/12→1/12（McNemar p=0.016，12 条全 `length` 自环）。
         上限跟着曲线收手后同一个 run 才有「先学事实、后停手」的形状。
         """
-        sm = float(getattr(self.args, "zo_step_max", 0.0) or 0.0)
+        sm = float(getattr(self, "_zo_step_max_abs", 0.0)
+                   or getattr(self.args, "zo_step_max", 0.0) or 0.0)
         if sm <= 0:
             return None
+        # 能力护栏的 trust 乘在**上限**上：上限是这一步能走多远，越界就只走一小步。
+        sm *= float(getattr(self, "_cap_scale", 1.0) or 1.0)
         if getattr(self.args, "lr_schedule", "const") == "const":
             return sm
         base = float(getattr(self.args, "lr", 0.0) or 0.0)
         if base <= 0:
             return sm
         return sm * max(0.0, min(1.0, lr / base))
+
+    def _save_theta_npz(self, path: str, theta: dict, layers: list, args) -> None:
+        """把 θ 落成评测侧可直接 `apply_npz` 吃的 npz（收尾与 `--save-every` 共用一份口径）。
+
+        两份写盘代码迟早会漂移（一个改 alpha 口径、另一个没改），而这类漂移的读数
+        只表现为「同一个 adapter 评出两套分」，排查成本极高。所以只留一个出口。
+        """
+        out = {"layers": np.array(layers),
+               "alpha": np.float64(args.alpha), "rank": np.int64(args.rank)}
+        for l in layers:
+            for w, (a, b) in theta[l].items():
+                out[f"a_{l}_{w}"] = a
+                out[f"b_{l}_{w}"] = b
+        np.savez(path, **out)
+
     def lr_finder(self) -> int:
         """LR range test 的零阶改造版：每档从 θ₀ 重置，只扫一个短窗口。
 
@@ -692,7 +904,8 @@ class EngineMezo:
         RL 目标（dpo/grpo/luspo）的 loss 不是「某一句话的 CE」，但**学没学到目标文本**
         仍然要看目标文本的 CE —— 否则每轮只有一个词的 logp，判据太弱（2026-11-04：
         用 lr 1e-6 跑 luspo 时，唯一的主指标是 logp('Strata'|你是谁)，和训练目标无关）。
-        "identity" 走内置身份集；其他按 jsonl 读 prompt/answer（{dev}/{word} 会替换）。
+        装载统一走 `common.data.load_data` 的注册表（内置集与 jsonl 都在那边排队），本文件
+        不写「哪个名字对应哪份数据」的分支；`{dev}` 占位符在这里补替换，口径与训练数据一致。
         """
         if self._ce_pairs is not None:
             return self._ce_pairs or None
@@ -701,16 +914,9 @@ class EngineMezo:
             self._ce_pairs = []
             return None
         w = self.args.word
-        if d == "identity":
-            pairs = [(q, a) for q, a in load_data("identity", w)]
-        else:
-            pairs = []
-            for line in open(d, encoding="utf-8"):
-                if not line.strip():
-                    continue
-                r = json.loads(line)
-                a = r.get("answer") or r.get("gold") or r.get("completion") or ""
-                pairs.append((r["prompt"], a.replace("{dev}", w).replace("{word}", w)))
+        pairs = load_data(d, w)
+        if w:
+            pairs = [(q, str(a).replace("{dev}", w)) for q, a in pairs]
         self._ce_pairs = pairs
         return pairs or None
 
@@ -953,6 +1159,14 @@ class EngineMezo:
             # 与形状不变 —— 未训层沿用 θ₀（B=0、A 仍是初始随机基），语义就是「没动」。
             full = th if len(th) == len(self.layout) else {**self.theta, **th}
             t0 = time.perf_counter() if self._prof else 0.0
+            if hasattr(eng, "set_theta"):
+                # torch 后端：θ 就是模型里的 A/B 参数，copy_ 进去即换表。不写盘、不重启、
+                # 也不需要「adapter 张量集合不变」这条约束（那条是引擎的加载器要求）。
+                # 同一条 swap 入口意味着 lr-finder / adapter-check / before() 全部不用分叉。
+                eng.set_theta(full, self.layout, args.alpha)
+                if self._prof:
+                    self._prof_acc["lora"] += time.perf_counter() - t0
+                return
             write_adapter(path, self.layout, full, args.alpha)
             t1 = time.perf_counter() if self._prof else 0.0
             eng.lora(os.path.abspath(path))    # 引擎 cwd 是它自己的目录：永不给相对路径
@@ -963,6 +1177,13 @@ class EngineMezo:
 
         self.items = self.items or self.load_items()
         print(f"data: {len(self.items)} items ({self.objective})", flush=True)
+        if not self.items:
+            # 静默空数据集会让下一步 `step % len(items)` 抛 ZeroDivisionError，看不出是数据问题。
+            raise SystemExit(
+                f"训练数据是空的（objective {self.objective}）：检查 --data / --conv-data / "
+                f"--dpo-data / --rollouts 指向的文件，以及 --think-targets 与模板是否相容"
+                f"（模板没有思考段时 raw/off 都能出数据，on 会报错）")
+        self.init_cap_guard()
         self._check_context_fit()
         # 轮次优先：步数会随「一条样本算几遍 / 数据几条」漂移，轮次不会。--epochs 给了就盖掉 --steps。
         # 一轮的步数走 steps_per_epoch()：ce/dpo 是「一条样本一步」，grpo/luspo 是「一组一步」，
@@ -980,9 +1201,10 @@ class EngineMezo:
                 f"step-max {getattr(args, 'zo_step_max', 0.0) or 0:g}, "
                 f"loss {args.loss_reduction}, objective {self.objective}")
         if getattr(args, "zo_subspace", 0):
+            _ssn = subspace_noise_of(args)
             _est += (f", subspace {args.zo_subspace}@{getattr(args, 'zo_subspace_mode', 'lozo')}"
                      f"(nu {getattr(args, 'zo_subspace_refresh', 50)}, "
-                     f"noise {getattr(args, 'zo_subspace_noise', 0.2) or 0.2:g})")
+                     f"noise {_ssn:g})")
         print(_est, flush=True)
         # rel-cap 是**相对**上限：每步 ≤ rel_cap × ‖θ_能动‖。B=0 起点上 ‖θ_能动‖=0，
         # 而它只能靠步长长大 —— 于是 步长 = rel_cap×‖B‖ 变成自锁（2026-11-14 idH 实测：
@@ -1086,6 +1308,7 @@ class EngineMezo:
         # θ₀ 缓存：此刻引擎里是训练起点的 adapter（init 或 --resume 的 theta）
         swap(self.theta, self.plus_path)
         self.theta0_cache()
+        self.calibrate_cap()
 
         rng = np.random.default_rng(args.seed + 1)
         theta, layout = self.theta, self.layout
@@ -1115,12 +1338,12 @@ class EngineMezo:
             from _eval_hard import load_rows, success_eval
             succ_rows = load_rows(args.success_data)
             print(f"success-data: {len(succ_rows)} rows ({args.success_data})", flush=True)
-            # 身份改写要打分而不是只判 0/5：槽位从训练数据的追加段自动抽（微调者/版本/项目）。
-            # 纯后处理，不多发一次 GEN；`diverged_at` 需要真实 θ₀ 基线，交给
-            # `.workbuddy/tmp/idrun/eval_identity_graded.py` 离线跑。
-            if str(getattr(args, "data", "")) == "identity" and getattr(args, "word", ""):
-                import identity_score
-                graded_slots = identity_score.slots_from_triples(IDENTITY_ROWS, args.word)
+            # 身份改写要打分而不是只判 0/5：槽位从**数据自己**声明（行的 `must_include`），
+            # 或由 `--graded-slots` 显式给出。本文件不认识任何具体数据集 —— 曾经这里是
+            # `if args.data == "identity": 用 IDENTITY_ROWS 抽槽位`，于是换个数据集就静默
+            # 不产出 graded 读数（2026-12-02 清理）。
+            graded_slots = graded_slots_from(succ_rows, getattr(args, "graded_slots", ""))
+            if graded_slots:
                 print(f"success graded: slots {graded_slots}", flush=True)
         # eval_step 是另一个方法，槽位挂在实例上（None = 不产出 graded 读数）
         self.graded_slots = graded_slots
@@ -1157,6 +1380,40 @@ class EngineMezo:
         _g_rel = float(getattr(args, "theta_max_rel", 0.0) or 0.0)
         # θ₀ 的范数总是算（一次 7 MB pass）：停机闸与 `--theta-avg` 的「省掉多少位移」都要它。
         _th0 = theta_norms(theta, layers, ("a", "b"))[0]
+        self._theta_norm0 = float(_th0)
+        # `--zo-step-max-rel`：把绝对上限按 ‖θ₀‖ 归一。绝对 cap 在不同几何下不是同一件事
+        # （35B 末 2 层 2.82 / 全 48 层 13.86），rel 才是可迁移的那个量（见参数 help）。
+        _sm_rel = float(getattr(args, "zo_step_max_rel", 0.0) or 0.0)
+        _sm_abs = float(getattr(args, "zo_step_max", 0.0) or 0.0)
+        if _sm_rel > 0 and _sm_abs > 0:
+            raise SystemExit("--zo-step-max 与 --zo-step-max-rel 只能给一个（绝对 / 相对）")
+        if _sm_rel > 0:
+            self._zo_step_max_abs = _sm_rel * _th0
+            print(f"zo-step-max-rel: |theta0| {_th0:.3f} × rel {_sm_rel:g} = 绝对上限 "
+                  f"{self._zo_step_max_abs:.4f}", flush=True)
+        else:
+            self._zo_step_max_abs = _sm_abs
+        # 几何先验：未饱和段的斜率区间与到翻口要的步数（只用来判「步长是不是小到必然白跑」）。
+        try:
+            import preflight as _pf
+            _cap_eff = self._zo_step_max_abs or float(getattr(args, "zo_step_max", 0.0) or 0.0)
+            if _cap_eff > 0 and _th0 > 0:
+                _rel = _pf.rel_step(_cap_eff, _th0)
+                _rows = int(getattr(args, "batch_rows", 1) or 0) or len(self.items)
+                _p = _pf.prior(_rel, dirs=int(getattr(args, "dirs", 1) or 1), rows=_rows,
+                               target=_pf.FLIP_LO)
+                print(f"preflight(几何): 相对步长 {_rel:.2e}（cap {_cap_eff:g} / |theta0| {_th0:.3f}）"
+                      f" ⇒ 未饱和斜率 {_p['slope_lo']:.4f}~{_p['slope_hi']:.4f} nats/步"
+                      f"（dirs {_p['dirs']} × rows {_rows}）"
+                      f" ⇒ 到 +{_pf.FLIP_LO:g} nats 要 {_p['steps_lo']:.0f}~{_p['steps_hi']:.0f} 步"
+                      f"（{_p['forwards_lo']:.0f}~{_p['forwards_hi']:.0f} 次前向）"
+                      f"；本 run 只给 {args.steps} 步", flush=True)
+                if args.steps < 0.5 * _p["steps_lo"]:
+                    print(f"  ** 预检：即使按上界斜率也要 {_p['steps_lo']:.0f} 步，"
+                          f"本 run 的 {args.steps} 步到不了门槛的一半 ⇒ 大概率白跑"
+                          f"（加 --steps / --dirs / --batch-rows，或把 rel 调大）", flush=True)
+        except Exception as _e:                      # 预检是旁路，不能把训练带塌
+            print(f"preflight: 跳过（{_e}）", flush=True)
         if _g_rel > 0:
             print(f"theta-max: |theta| 起点 {_th0:.3f}，上限 {_g_rel:.2f}× = {_th0 * _g_rel:.3f}"
                   f"（到点即停，产物仍是 final.gguf）", flush=True)
@@ -1165,13 +1422,28 @@ class EngineMezo:
         # 持续漂移（方向一致、贡献 logp 进展）和随机游走（方向随机、只贡献 ‖θ‖ 却决定伤害）。
         # 平均对漂移近似不动、对随机游走按 √窗口 压低。第一版从**第 1 步之后**起算，
         # 不含 θ₀：否则 1/(1−BETA) 步之内会把未训练的起点混进来，读数变成「平均了但没学到」。
-        _avg_beta = float(getattr(args, "theta_avg", 0.0) or 0.0)
-        _avg = None
-        if _avg_beta > 0:
-            if not 0.0 < _avg_beta < 1.0:
-                raise SystemExit(f"--theta-avg 要在 (0,1) 之间（收到 {_avg_beta:g}）；0 是关")
-            print(f"theta-avg: beta {_avg_beta:g}，有效窗口 {1.0 / (1.0 - _avg_beta):.0f} 步；"
-                  "收尾会额外写 avg.gguf 并对它跑一次完整评测", flush=True)
+        # 解析成列表：`--theta-avg 0.99,0.995,0.998` 一条轨迹同时维护多个 EMA。
+        # 为什么要多 beta 同跑：EMA 只改产物、轨迹一步不动，所以几个 β 是**同一条路径上的
+        # 几个点**，彼此可比且没有 run-to-run 噪声（臂间差 ≤2 条本来就读不出来）；
+        # 而分几次跑就是几条不同的随机路径，比的不是 β。
+        _avg_betas: list[float] = []
+        for _t in str(getattr(args, "theta_avg", 0.0) or 0).replace(";", ",").split(","):
+            _t = _t.strip()
+            if not _t:
+                continue
+            _v = float(_t)
+            if _v == 0.0:                    # 0 = 关（默认值就是 "0"，不能当非法值报错）
+                continue
+            if not 0.0 < _v < 1.0:
+                raise SystemExit(f"--theta-avg 每个 beta 都要在 (0,1)（收到 {_v:g}）；0 是关")
+            _avg_betas.append(_v)
+        _avg_beta = _avg_betas[0] if _avg_betas else 0.0
+        _avgs: dict[float, dict] = {}
+        if _avg_betas:
+            print("theta-avg: " + "、".join(
+                f"β {b:g}(窗口 {1.0 / (1.0 - b):.0f} 步)" for b in _avg_betas)
+                + f"；收尾把 {len(_avg_betas)} 个点各写一份 npz（轨迹不动、只换取哪个点）",
+                flush=True)
         for step in range(args.steps):
             t0 = time.time()
             batch = self.batch_at(step)
@@ -1180,15 +1452,34 @@ class EngineMezo:
             pj_vals, norm, rel, loss_mid, mov = self._zo_step(
                 theta, vel, rng, batch, sub, lr_now,
                 slot=(step % len(self.items)) if len(batch) == 1 else None)
+            if getattr(self, "_cap_stop_reason", ""):
+                print(f"cap-guard 停训（第 {step + 1} 步）：{self._cap_stop_reason}。"
+                      f"θ 已回退到上一个通过点 ⇒ 产物是「能力没越界」的那一个，"
+                      f"不是最后一步", flush=True)
+                self.sink.end(steps_done=step + 1, wall_s=round(time.time() - t_train0, 1),
+                              reason="cap-guard")
+                break
             if loss_mid is not None:
                 round_loss.append(loss_mid)
-            if _avg_beta > 0:                      # --theta-avg：逐步 EMA（θ 已就地更新完）
-                if _avg is None:
-                    _avg = theta_ema_init(theta, layers)
-                else:
-                    theta_ema_update(_avg, theta, layers, _avg_beta)
+            if _avg_betas:                         # --theta-avg：逐步 EMA（θ 已就地更新完）
+                for _b in _avg_betas:
+                    if _b not in _avgs:
+                        _avgs[_b] = theta_ema_init(theta, layers)
+                    else:
+                        theta_ema_update(_avgs[_b], theta, layers, _b)
 
             ms = (time.time() - t0) * 1000.0
+            # `--save-every N`：中途把 θ 落成 `adapter.step<N>.npz`。
+            # 为什么必须有（2026-12-05）：torch 后端原先只在收尾写一次，于是
+            #   * `--ckpt-every-eval` 在内存换表路径上是空操作（1571 行那条注释已说明）；
+            #   * 「最优步数在哪」只能靠猜，猜错就丢掉整段轨迹 —— 今日两次白跑
+            #     （subK64_p0 348 步、r1_out 1926 步，CE 已过极值点却什么都没留下）。
+            # 落盘口径与收尾那份逐位一致（同 theta、同 alpha/rank），所以评测侧
+            # `apply_npz` 不用改一行。
+            _save_every = int(getattr(args, "save_every", 0) or 0)
+            if _save_every and (step + 1) % _save_every == 0:
+                _stem = os.path.splitext(str(args.out))[0]
+                self._save_theta_npz(f"{_stem}.step{step + 1}.npz", theta, layers, args)
             # 相对更新量 = ‖lr·v‖ / ‖θ_能动‖。这条比 lr 本身有判据价值：绝对步长要看参数
             # 范数，而 lr 与 loss 口径是耦合的（sum 口径下 pj ∝ T）。经验线：>0.05/步 必然
             # 发散（2026-11-01：128K sum 口径两步 ‖θ‖ 从 736 → 1419，rel ≈ 0.4）。
@@ -1276,6 +1567,24 @@ class EngineMezo:
             if args.eval_every and (step + 1) % args.eval_every == 0:
                 report.eval_step(self, succ_rows, t_train0, step=step,
                                  rnd=step // per_epoch + 1)
+                # 在线预检：用 --eval-every 的 probe logp 读数做最小二乘外推（判「白跑」）。
+                _rd = getattr(self, "_probe_readings", [])
+                if len(_rd) >= 2:
+                    try:
+                        import preflight as _pf
+                        _pr = _pf.project(_rd, int(args.steps), target=_pf.FLIP_LO)
+                        if _pr.verdict != "unknown":
+                            print("  " + _pr.line(), flush=True)
+                        if _pr.verdict in ("hopeless", "stalled") \
+                                and getattr(args, "preflight_abort", False):
+                            print(f"  preflight: 判 {_pr.verdict} ⇒ 第 {step + 1} 步停训"
+                                  f"（--preflight-abort）。产物照写，可用来对账", flush=True)
+                            self.sink.end(steps_done=step + 1,
+                                          wall_s=round(time.time() - t_train0, 1),
+                                          reason=f"preflight-{_pr.verdict}")
+                            break
+                    except Exception as _e:          # 预检是旁路，不能把训练带塌
+                        print(f"  preflight: 跳过（{_e}）", flush=True)
                 if getattr(args, "think_guard_every", 0) \
                         and (step + 1) % args.think_guard_every == 0:
                     if report.think_guard(self, step=step,
@@ -1379,42 +1688,72 @@ class EngineMezo:
         # 「取哪个去生成」：若 θ̄ 在更小的位移上给出同样的注入量，那说明进展是漂移、伤害来自
         # 随机游走，平均就是免费的收益；若 θ̄ 只是「稍微落后一点、指标同时变差」，那说明漂移
         # 本来就是主导，平均没有意义 —— 这一比能把两种情形分开，不需要再跑一条臂。
-        if _avg is not None:
-            _avgp = os.path.join(args.work, "avg.gguf")
+        if _avgs:
             _tn = theta_norms(theta, layers, ("a", "b"))[0]
-            _an = theta_norms(_avg, layers, ("a", "b"))[0]
-            print(f"  avg: |theta| {_an:.3f}（θ_T 是 {_tn:.3f}，EMA 窗口 "
-                  f"{1.0 / (1.0 - _avg_beta):.0f} 步；"
-                  f"只少了 {100.0 * (1.0 - (_an - _th0) / max(_tn - _th0, 1e-9)):.0f}% 的位移）",
-                  flush=True)
-            report.eval_step(self, succ_rows, t_train0, step=max(done - 1, 0),
-                             path=_avgp, theta=_avg)
-            print(f"  avg: 产物 {_avgp}", flush=True)
+            for _b in _avg_betas:
+                _an = theta_norms(_avgs[_b], layers, ("a", "b"))[0]
+                print(f"  avg β={_b:g}: |theta| {_an:.3f}（θ_T 是 {_tn:.3f}，窗口 "
+                      f"{1.0 / (1.0 - _b):.0f} 步；"
+                      f"只少了 {100.0 * (1.0 - (_an - _th0) / max(_tn - _th0, 1e-9)):.0f}% 的位移）",
+                      flush=True)
         self.sink.end(steps_done=done, steps_total=args.steps, wall_s=round(wall, 1),
                       s_per_step=round(wall / max(done, 1), 2), reason="done",
                       lp1=lp1, ce1=ce1, d_lp=lp1 - self.lp0,
                       d_ce=(ce1 - self.ce0) if (ce1 is not None and self.ce0 is not None) else None)
 
-        out = {"layers": np.array(layers),
-               "alpha": np.float64(args.alpha), "rank": np.int64(args.rank)}
-        for l in layers:
-            for w, (a, b) in theta[l].items():
-                out[f"a_{l}_{w}"] = a
-                out[f"b_{l}_{w}"] = b
-                if _avg is not None:            # --theta-avg：两套权重都存，事后可离线复评
-                    ea, eb = _avg[l][w]
-                    out[f"a_{l}_{w}_avg"] = ea
-                    out[f"b_{l}_{w}_avg"] = eb
-        np.savez(args.out, **out)
-        print(f"saved theta: {args.out}\n"
-              f"saved adapter: {self.final_path} (engine --lora / ab_identity)", flush=True)
+        self._save_theta_npz(args.out, theta, layers, args)        # `--theta-avg`：每个 β 各写一份可直接被 `apply_npz` 吃的 npz（键名不带 _avg 后缀，
+        # 这样评测侧与训练侧读 npz 的代码一行都不用改），文件名 `adapter.avg{B}.npz`。
+        if _avgs:
+            _stem = os.path.splitext(str(args.out))[0]
+            for _b in _avg_betas:
+                _p = f"{_stem}.avg{_b:g}.npz"
+                _o = {"layers": np.array(layers), "alpha": np.float64(args.alpha),
+                      "rank": np.int64(args.rank), "theta_avg_beta": np.float64(_b)}
+                for l in layers:
+                    for w, (ea, eb) in _avgs[_b][l].items():
+                        _o[f"a_{l}_{w}"] = ea
+                        _o[f"b_{l}_{w}"] = eb
+                np.savez(_p, **_o)
+                print(f"  avg β={_b:g}: 产物 {_p}", flush=True)
+        # 与反传线同一份归档契约：记分板（bench/scoreboard.py）只认这个文件里的
+        # steps_done / data_rows / train_secs。不写出去，表里那三列就是「—」，
+        # 会被读成「没测」而不是「没记」—— 效率判据就白丢了。
+        try:
+            pathlib.Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            (pathlib.Path(args.out).parent / "meta.json").write_text(json.dumps({
+                "algo": self.objective, "method": "mezo",
+                "data": str(getattr(args, "data", "") or getattr(args, "dpo_data", "")
+                            or getattr(args, "rollout", "") or ""),
+                "steps": args.steps, "steps_done": done,
+                "rows_per_step": int(getattr(args, "batch_rows", 1) or 1),
+                "data_rows": len(self.items),
+                "train_secs": round(wall, 1),
+                "secs_per_step": round(wall / max(done, 1), 2),
+                "rank": int(args.rank), "lr": float(args.lr),
+                "zo_layers": str(getattr(args, "zo_layers", "")),
+                "zo_step_max": float(getattr(args, "zo_step_max", 0) or 0),
+                "zo_step_max_rel": float(getattr(args, "zo_step_max_rel", 0) or 0),
+                "zo_step_max_abs": float(getattr(self, "_zo_step_max_abs", 0.0) or 0.0),
+                "theta_norm0": float(getattr(self, "_theta_norm0", 0.0) or 0.0),
+                "cap_read": str(getattr(args, "cap_read", "mean") or "mean"),
+                "cap_tail": int(getattr(args, "cap_tail", 8) or 8),
+                "dirs": int(getattr(args, "dirs", 1) or 1),
+                "objective": self.objective,
+            }, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception as e:      # 归档失败不能毁掉训练产物
+            print(f"warn: meta.json 未写出（{type(e).__name__}: {e}）", flush=True)
+        # torch 后端不产 adapter 文件（θ 就在模型参数里，只存 npz）—— 打印一句不存在的
+        # 路径会让人以为 `--work/final.gguf` 可以拿去给引擎用。
+        _ad = "" if hasattr(self.eng, "set_theta") else \
+            f"\nsaved adapter: {self.final_path} (engine --lora / ab_identity)"
+        print(f"saved theta: {args.out}{_ad}", flush=True)
 
         eng.close()
         return 0
 
 class SftMezo(EngineMezo):
     """--algo sft：answer 段逐 token CE（objectives.sft_loss，mean 口径）。"""
-    objective = "ce"
+    objective = "sft"
 
     def load_items(self) -> list[dict]:
         """ce 数据。`both`（默认）时每条样本进两遍：一遍「思考段 + `</think>` + 答案」（提示以
@@ -1435,7 +1774,10 @@ class SftMezo(EngineMezo):
             # 模板不收思考段（nothink 口径）时硬塞 `</think>` 会把目标变成垃圾
             raise SystemExit("--think-targets on 但模板没有思考段（提示以 </think> 收尾）；"
                              "改用 both/off，或换带 thinking 的 chat 模板")
-        ident = (self.args.data or "identity").strip().startswith("identity")
+        # `--think-synth` 的思考前言用哪一套：`facts` = 复述数据里的新增事实，`generic` = 只
+        # 复述问题。默认 generic —— 以前这里是 `--data identity` 的前缀嗅探，等于让算法文件
+        # 认识数据集；要不要「先复述事实再回答」是数据属性，由调用方用 --think-preface 声明。
+        preface = (getattr(self.args, "think_preface", "") or "generic").strip()
         system = getattr(self.args, "system_prompt", "")
         effort = getattr(self.args, "reasoning_effort", "") or None
         if not thinks:
@@ -1450,14 +1792,22 @@ class SftMezo(EngineMezo):
         ws: list[float] = []
         for i, (q, a) in enumerate(rows):
             iw = ws[i] if ws else None                # item 权重（jsonl 的 weight 字段）
-            if thinks and mode in ("both", "on", "raw"):
-                # raw：目标就是数据里的那段文本，一个字不加。`on` 会补一段合成的思考前言
-                # （THINK_GEN_*），那是身份事实的载体，与「策略刚生成的这条轨迹」不是一回事：
-                # 数学轨迹本身就以 <think> 后面的推理开头，再补前言等于教模型先复述一遍题面
-                # （2026-11-12 实测：16 条数学错题上补前言后 loss 稳定在 ~4 nats —— 全被那段
-                # 前言吃掉，答案段的 CE 只有 0.81，梯度基本没落在要学的地方）。
-                # RSI 形态的在线训练必须能「按原样」回灌自己采到的轨迹，所以留这一档。
-                tgt = a if mode == "raw" else with_thinking(q, a, self.args.word, ident)
+            if mode == "raw":
+                # raw：目标就是数据里的那段文本，一个字不加，**用当前通道的渲染器**。
+                # 它必须独立于 `thinks` 判断：模板不留思考段时（0.8B 的 think_off 就是这种）
+                # 原来的 `if thinks and mode in ("both","on","raw")` 整条跳过，而 raw 又不在
+                # ("both","off") 里 ⇒ items 静默为空，随后 batch_at 里 `step % len(items)`
+                # ZeroDivisionError（2026-12-04 的 RSI 冒烟第一跑就是这样炸的）。
+                seq, plen = enc_answer(self.tok, self.render, q, a, eos=self.eos)
+                items.append({"seq": seq, "start": plen, "iw": iw})
+                continue
+            if thinks and mode in ("both", "on"):
+                # `on` 会补一段合成的思考前言（THINK_GEN_*），那是身份事实的载体，与「策略刚
+                # 生成的这条轨迹」不是一回事：数学轨迹本身就以 <think> 后面的推理开头，再补
+                # 前言等于教模型先复述一遍题面（2026-11-12 实测：16 条数学错题上补前言后 loss
+                # 稳定在 ~4 nats —— 全被那段前言吃掉，答案段的 CE 只有 0.81，梯度基本没落在
+                # 要学的地方）。RSI 的在线训练用 raw 那一档，见上。
+                tgt = with_thinking(q, a, self.args.word, preface == "facts")
                 seq, plen = enc_answer(self.tok, self.render, q, tgt, eos=self.eos)
                 items.append({"seq": seq, "start": plen, "iw": iw})
             if mode in ("both", "off"):
@@ -1525,21 +1875,50 @@ class SftMezo(EngineMezo):
             ntok += iw * len(seg)
         return total / max(ntok, 1.0)
 
+    def _score_rows(self, seqs: list[list[int]], keeps: list, lam: float) -> list:
+        """一批行取 logp：有 `score_batch` 就一次前向，没有就逐条 SCORE。
+
+        为什么按「有没有这个方法」分支而不是按后端名：引擎的 SCORE 是子进程调用，
+        批不起来；torch 后端的 `score_batch` 把 N 条短路序列拼成一次前向（右侧 padding），
+        `--batch-rows` 于是从「N 倍成本换 1/√N 方差」变成「~2 倍成本换 1/√N 方差」。
+        口径不变：返回的每一行仍只覆盖该行自己的 token（padding 不进结果）。
+        """
+        if len(seqs) > 1 and hasattr(self.eng, "score_batch"):
+            return self.eng.score_batch(seqs)
+        return [self.eng.score(s, keep=None if lam > 0 else k)[0]
+                for s, k in zip(seqs, keeps)]
+
     def loss_at(self, th: dict, batch: list[dict]) -> float:
         self.swap(th, self.plus_path)
         lam = self.anchor_weight()
         logps, weights = [], []
         anchor_sq = []                         # 每条：非监督行 (lp−lp0)² 的均值
         weighted = False
+        # 先把「这一步要算的行」筛出来，才能一次把它们批进同一次前向。
+        # 筛的条件与逐条版本完全一致（起点全对且无锚 ⇒ 没有梯度）。
+        rows = []
         for it in batch:
             sel = it.get("sel")                      # None = --select-tokens off
-            keep_task = it.get("keep")               # 任务行（θ₀ 处锚定的选择掩码）
             task_off = sel is not None and not sel.any()
             if task_off and lam <= 0:
                 continue                             # 起点全对且无锚：这一步没有梯度
-            # 锚模式一次全行 SCORE（keep=None）：任务行按 keep_task 切出，
-            # 锚行 = 补集（prompt 行 + 未选中的答案行）。两次 SCORE 会把任务行算两遍。
-            slp, _ = self.eng.score(it["seq"], keep=None if lam > 0 else keep_task)
+            rows.append(it)
+        if not rows:
+            return 0.0
+        # 能力护栏的锚行**搭同一批前向**：零阶一步本来就把 21 条短序列拼一次前向，
+        # 再塞 4–6 条锚只增加 token 数、不增加前向次数 ⇒ 读数免费。
+        # 只有 `--cap-every 1`（默认）才搭车；周期判时锚行也只在该步进批。
+        cap_rows = self.cap_items if self.cap_due() else []
+        seqs = [it["seq"] for it in rows] + [c["seq"] for c in cap_rows]
+        keeps = [it.get("keep") for it in rows] + [None] * len(cap_rows)
+        slps = self._score_rows(seqs, keeps, lam)
+        if cap_rows:
+            self._cap_ce = self.cap_ce_of(slps[len(rows):], cap_rows)
+        slps = slps[:len(rows)]
+        for it, slp in zip(rows, slps):
+            sel = it.get("sel")                      # None = --select-tokens off
+            keep_task = it.get("keep")               # 任务行（θ₀ 处锚定的选择掩码）
+            task_off = sel is not None and not sel.any()
             if not task_off:
                 seg = answer_seg(it, slp)
                 kept = seg if sel is None else seg[sel]
@@ -1631,13 +2010,36 @@ class DpoMezo(EngineMezo):
                     raise SystemExit("chosen 与 rejected 的 prompt 段不同：DPO 要求同题同前缀")
                 items.append(it)
             else:
-                cs, cn = enc_answer(self.tok, self.render, r["prompt"], r["chosen"],
-                                    eos=self.eos)
-                rs, rn = enc_answer(self.tok, self.render, r["prompt"], r["rejected"],
-                                    eos=self.eos)
-                items.append({"c_seq": cs, "c_start": cn, "r_seq": rs, "r_start": rn,
-                              "c_ntok": len(cs) - cn, "r_ntok": len(rs) - rn,
-                              "prompt": r["prompt"], "idx": len(items)})
+                # 通道与 SFT/反传线同一套语义：on = 两侧补同一段合成前言（共享前缀 ⇒
+                # margin 只来自答案段）；off = 原答案；both = 两套各一对。
+                mode = self.think_mode
+                thinks = template_thinks(self.render)
+                use_on = thinks and mode in ("both", "on", "raw")
+                use_off = mode in ("both", "off") or not thinks
+                preface = (getattr(self.args, "think_preface", "") or "generic").strip()
+                if use_on:
+                    ct = (r["chosen"] if mode == "raw" else
+                          with_thinking(r["prompt"], r["chosen"], self.args.word,
+                                        preface == "facts"))
+                    jt = (r["rejected"] if mode == "raw" else
+                          with_thinking(r["prompt"], r["rejected"], self.args.word,
+                                        preface == "facts"))
+                    cs, cn = enc_answer(self.tok, self.render, r["prompt"], ct, eos=self.eos)
+                    # rejected 侧不带 EOS：终止符不是内容，算进 −logp(rejected) 就是教
+                    # 「在这句后面别停」（反传侧 2026-12-02 实测：带 EOS 时 id20 8/20
+                    # length + 5 条复读；SFT 同数据 stop 20/20）。两侧口径必须一致。
+                    rs, rn = enc_answer(self.tok, self.render, r["prompt"], jt, eos=None)
+                    items.append({"c_seq": cs, "c_start": cn, "r_seq": rs, "r_start": rn,
+                                  "c_ntok": len(cs) - cn, "r_ntok": len(rs) - rn,
+                                  "prompt": r["prompt"], "idx": len(items)})
+                if use_off:
+                    cs, cn = enc_answer(self.tok, self.render_off, r["prompt"], r["chosen"],
+                                        eos=self.eos)
+                    rs, rn = enc_answer(self.tok, self.render_off, r["prompt"], r["rejected"],
+                                        eos=None)   # 见上：rejected 侧不带终止符
+                    items.append({"c_seq": cs, "c_start": cn, "r_seq": rs, "r_start": rn,
+                                  "c_ntok": len(cs) - cn, "r_ntok": len(rs) - rn,
+                                  "prompt": r["prompt"], "idx": len(items)})
         return items
 
     def _seg(self, it: dict, slp, side: str) -> np.ndarray:
@@ -2342,8 +2744,49 @@ class LuspoMezo(GrpoMezo):
     objective = "luspo"
 
 
-TRAINER_FOR = {"ce": SftMezo, "dpo": DpoMezo, "grpo": GrpoMezo, "luspo": LuspoMezo,
-               "margin": MarginMezo}
+TRAINER_FOR = {"sft": SftMezo, "ce": SftMezo, "dpo": DpoMezo, "grpo": GrpoMezo,
+               "luspo": LuspoMezo, "margin": MarginMezo}
+
+
+def _theta_from_npz(z, layout: dict, rank: int, seed: int):
+    """从训练器自己写的 `.npz` 检查点读回 A/B，按 layout 校验。返回 (θ, 恢复表, 不认识的键)。
+
+    为什么要有它（2026-12-05）：旧实现把「读哪个挂点」写死成引擎的两个名字
+    `ssm_out` / `attn_output`，而 torch 后端的 12 种投影叫 `linear_attn.in_proj_qkv` 之类
+    ⇒ `--init-adapter` 给了等于没给（θ 从 B=0 起），rc=0、pj 正常、只有起点读数不对。
+    这正是 lora.read_adapter docstring 里记过的同一种坑。所以这里**按文件里真实存在的键**
+    逐一还原，并且：
+      * 文件里有、layout 里没有的挂点 ⇒ 交给调用方报错（挂点集合不同 = 换了另一个模型）；
+      * 形状不符 ⇒ 直接报错（rank 换了？`s=alpha/rank` 变了）；
+      * 一个挂点都没读到 ⇒ 也由调用方报错，绝不静默降级成「从零开始」。
+    """
+    theta = init_theta(layout, rank, seed)
+    restored: dict[int, dict[str, tuple]] = {}
+    unknown: list[str] = []
+    names = set(z.files)
+    for key in sorted(names):
+        if not key.startswith("a_"):
+            continue
+        head = key[2:]
+        l_s, w = head.split("_", 1)
+        if not l_s.isdigit():
+            unknown.append(key)
+            continue
+        l = int(l_s)
+        bkey = "b_" + head
+        if l not in layout or w not in layout[l] or bkey not in names:
+            unknown.append(f"{l}.{w}")
+            continue
+        n_in, n_out = layout[l][w]
+        a = np.array(z[key], copy=True)
+        b = np.array(z[bkey], copy=True)
+        if a.shape != (rank, n_in) or b.shape != (n_out, rank):
+            raise SystemExit(
+                f"--init-adapter 的挂点 {l}.{w} 形状 A{a.shape} B{b.shape} 与本次几何 "
+                f"(rank {rank}, n_in {n_in}, n_out {n_out}) 不符 ⇒ 不是同一个 adapter")
+        theta[l][w] = (a, b)
+        restored.setdefault(l, {})[w] = (a, b)
+    return theta, restored, unknown
 
 
 def load_init_theta(args, layout: dict, init_path: str):
@@ -2353,6 +2796,8 @@ def load_init_theta(args, layout: dict, init_path: str):
       * `.gguf`：`lora.read_adapter` 直接读回 A/B；文件本身继续当引擎起点（外部输入不覆盖）。
       * `.npz` ：训练器自己的检查点（`--out` 写的那种），只含**训过的层**，未训层补 B=0 骨架；
                  引擎要 gguf，所以在 `--work` 下写一份 `init_from_<名>.gguf`。
+                 torch 后端（`--model`）不写这个文件：θ 在内存里换，而 gguf 写入用的挂点名
+                 是引擎侧的，torch 侧的名字写不进去。
     rank/alpha 一律以文件为准并与命令行比对：这两个只要对不上，A/B 形状或 `s=alpha/rank`
     就换了，读进去等于悄悄换了另一个 adapter。
     """
@@ -2367,19 +2812,30 @@ def load_init_theta(args, layout: dict, init_path: str):
         if f_alpha != args.alpha:
             raise SystemExit(f"--init-adapter 的 alpha 不匹配：{init_path} 是 {f_alpha}，"
                              f"本次 --alpha {args.alpha}；s=alpha/rank 变了等于换了个 adapter")
-        restored = {int(l): {str(w): (np.array(z[f"a_{l}_{w}"], copy=True),
-                                     np.array(z[f"b_{l}_{w}"], copy=True))
-                            for w in ("ssm_out", "attn_output") if f"a_{l}_{w}" in z}
-                    for l in z["layers"]}
-        restored = {l: dict(v) for l, v in restored.items() if v}
-        theta = init_theta(layout, f_rank, args.seed)
-        for l, v in restored.items():
-            theta[l] = v
+        theta, restored, unknown = _theta_from_npz(z, layout, f_rank, args.seed)
+        if unknown:
+            raise SystemExit(
+                f"--init-adapter 里有本次几何不认识的挂点：{unknown[:6]}"
+                f"（共 {len(unknown)} 个）⇒ 挂点集合与产出该文件的那次 run 不同，读进去等于"
+                f"换了一个模型；请用同一份 --targets / --zo-projs / --zo-layers 重跑")
+        if not restored:
+            raise SystemExit(
+                f"--init-adapter 一个挂点都没读到（{init_path}）：layout 是 "
+                f"{sorted((l, sorted(w)) for l, w in list(layout.items())[:1])} …，"
+                f"继续跑会静默从 B=0 起训，所以这里直接报错")
+        missing = [l for l in layout if l not in restored]
+        n_pts = sum(len(v) for v in restored.values())
+        if getattr(args, "model", ""):
+            # torch 后端：不写 adapter 文件（见 docstring）。init_path 原样返回，它不会被当引擎起点。
+            print(f"init theta ← {os.path.basename(args.init_adapter)}：恢复 {len(restored)} 层 / "
+                  f"{n_pts} 个挂点；未覆盖的 {len(missing)} 层保持 B=0（torch 内存换表，不写 gguf）",
+                  flush=True)
+            return theta, init_path
         # npz 是外部输入，不能就地覆盖；引擎要的 gguf 写到 --work 下，名字带上来源，方便回看
         init_path = os.path.join(args.work, "init_from_" + os.path.basename(init_path) + ".gguf")
         write_adapter(init_path, layout, theta, f_alpha)
-        print(f"init theta ← {os.path.basename(args.init_adapter)}：恢复层 {sorted(restored)}，"
-              f"其余 {len(layout) - len(restored)} 层 B=0；引擎起点 {init_path}", flush=True)
+        print(f"init theta ← {os.path.basename(args.init_adapter)}：恢复层 {sorted(restored)} "
+              f"（{n_pts} 个挂点），其余 {len(missing)} 层 B=0；引擎起点 {init_path}", flush=True)
         return theta, init_path
 
     f_rank = read_adapter_rank(init_path)
@@ -2397,10 +2853,35 @@ def load_init_theta(args, layout: dict, init_path: str):
     return theta, init_path
 
 
+def subspace_noise_of(args) -> float:
+    """`--zo-subspace-noise` 的取值：**0 必须保持 0**（纯子空间）。
+
+    这里刻意不用 `getattr(...) or 0.2`：0 是这个选项唯一有意义的边界值
+    （子空间外的分量就是「杂散位移」，而杂散位移是零阶唯一致害项），
+    一个假值兜底会让「纯子空间」这个配置根本表达不出来，而且只在日志里
+    表现为 `noise 0.2` —— 与静默换起点同型的事故。只有缺属性/None 才回落。
+    """
+    v = getattr(args, "zo_subspace_noise", 0.2)
+    return 0.2 if v is None else float(v)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--pack", required=True)
-    ap.add_argument("--gguf", required=True, help="the base model's first shard (geometry + --native)")
+    ap.add_argument("--pack", default="",
+                    help="引擎后端的 pack 目录（tokenizer + 模板）。给了 --model 就不需要它")
+    ap.add_argument("--gguf", default="",
+                    help="引擎后端：基座第一片（几何 + --native）。不给 --model 时必需")
+    ap.add_argument("--model", default="",
+                    help="HF 模型目录：给了就走 torch 后端（不启引擎、不写 adapter 文件，θ 直接在内存里换）。"
+                         "这是 0.8B / 无引擎 arch 的模型跑 MeZO 的路；与 --gguf 二选一")
+    ap.add_argument("--model-backend", default="auto", choices=("auto", "qwen4exp", "moefam", "hf"),
+                    help="--model 的后端判定（与 train.py --model-backend 同一套 bind）")
+    ap.add_argument("--targets", default="auto",
+                    help="--model 时 LoRA 挂载点（auto = bind.auto_targets：按实际存在的 Linear 叶子名，"
+                         "hybrid 模型会并上 in_proj_*/out_proj）")
+    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--dtype", default="bfloat16",
+                    help="--model 时的权重精度（bfloat16 / float16 / float32）")
     ap.add_argument("--engine", default=str(REPO / "build-mezo" / "strata.exe"))
     ap.add_argument("--engine-api", default="",
                     help="http://127.0.0.1:8080 等常驻 API 服务的地址：训练走它的 /v1/training/*（服务端拉起"
@@ -2421,9 +2902,13 @@ def main() -> int:
                     help="跳过开跑前的 adapter 自检。自检 = 把选中层的 B 换成随机数后 SCORE 一次，"
                          "logp 必须变；不变就说明引擎的前向没应用 LoRA（零阶差分恒为 0，"
                          "训练会跑完但什么都没发生）。代价两次 256 token 的 SCORE")
-    ap.add_argument("--objective", choices=("ce", "dpo", "grpo", "luspo", "margin"), default="ce",
-                    help="算法 = 目标函数（与 train.py --algo 对应）；损失数学都来自 objectives.py")
-    ap.add_argument("--data", default="identity", help="ce：identity 或 jsonl(prompt,answer)")
+    ap.add_argument("--objective", choices=("sft", "ce", "dpo", "grpo", "luspo", "margin"),
+                    default="sft",
+                    help="算法 = 目标函数（与 train.py --algo 对应）；损失数学都来自 objectives.py。"
+                         "`ce` 是 `sft` 的遗留别名（同一条代码路径），新脚本用 sft")
+    ap.add_argument("--data", default="",
+                    help="监督数据：`jsonl:<path>`（prompt/answer）或注册表里的内置名。"
+                         "**默认空**：算法与数据集无关，不预设任何一份（以前默认 identity）")
     ap.add_argument("--conv-data", default="",
                     help="ce：多轮轨迹 jsonl（每行 messages/tools，与引擎 HTTP 层同一形状）。"
                          "整条转录按模板渲染一次，每轮 assistant 都进 loss；"
@@ -2434,11 +2919,13 @@ def main() -> int:
                     help="健康度口径：目标文本的 jsonl(prompt,answer) 或 identity；"
                          "dpo/grpo/luspo 的 eval 靠它才有 ce 一项（不然只有一个词的 logp）")
     ap.add_argument("--beta", type=float, default=0.1, help="DPO 的 β")
-    ap.add_argument("--dpo-nll-weight", type=float, default=0.0, metavar="L",
-                    help="DPO + λ·NLL(chosen) 正则：纯 DPO 的 sigmoid 在 margin 翻正后梯度"
-                         "自限（β_eff≈4.5 时 margin +1.6 即 0.07%%），chosen 绝对 logp 推不到"
-                         " argmax 翻口；NLL 项不过 sigmoid，饱和区仍满梯度（零阶侧零额外 "
-                         "SCORE：pol_c 已算）。λ=0 纯 DPO；λ=1 时 NLL 部分恰为同几何 CE")
+    ap.add_argument("--dpo-nll-weight", type=float, default=1.0, metavar="L",
+                    help="DPO + λ·NLL(chosen) 正则。默认 1.0，与反传侧同一个值同一个理由："
+                         "纯 DPO 的 sigmoid 在 margin 翻正后梯度自限（β_eff≈4.5 时 margin +1.6 "
+                         "即 0.07%%），chosen 绝对 logp 推不到 argmax 翻口；NLL 项不过 sigmoid，"
+                         "饱和区仍满梯度（零阶侧零额外 SCORE：pol_c 已算）。λ=0 纯 DPO 仍可显式传"
+                         "（只用于对照）。反传实测（2026-12-02）λ=0 时 probe 过翻口但 id20 "
+                         "20/20 全截断 —— rejected 末端 EOS 被一起压低，模型停不下来。")
     ap.add_argument("--group-size", type=int, default=4, help="GRPO：一条 prompt 的采样条数 K")
     ap.add_argument("--rl-fallback", choices=("sft", "dpo", "off"), default="sft", metavar="sft|dpo|off",
                     help="RL 的次级算法兜底（默认 sft）：某组 K 条轨迹**全错**（奖励全 0）时"
@@ -2552,12 +3039,17 @@ def main() -> int:
                          "实测它占 wall 的 ~28%%（800 步 374 s 里约 103 s）。被跳过的轮次只累积 "
                          "round_loss，不 swap、不评测、不早停；下一次全量评测照常记录整段均值。"
                          "只影响评测频率，训练数值逐位不变。")
-    ap.add_argument("--think-targets", choices=("auto", "both", "on", "off", "raw"), default="auto",
-                    help="ce 目标形态。**auto（默认）= 按数据判**：详细答案里有 `<think>`/`</think>` "
+    ap.add_argument("--think-targets", "--think-channels", dest="think_targets",
+                    choices=("auto", "both", "on", "off", "raw"), default="on",
+                    help="ce 训练哪条渲染通道，与反传线 `--think-channels` 是同一个参数（互为别名）。**on（默认）= 只训带思考段的那条**：目标补一段合成思考前言，思考段与答案段都进 loss，off 分布一个 token 都不碰（想「训练不改变思考状态」只能这样）。both = 两条都训；off = 只训原答案。auto = 按数据判：详细答案里有 `<think>`/`</think>` "
                          "就训思考形态（on），没有就训纯答案（off）—— 目标里有思考段就必须开思考模板，"
                          "没有就不该让模型先写一段没人监督的自由文本（见 common/data.dataset_thinks）。"
                          "both = 每条样本进两遍（思考段+答案 / 纯答案）；on/off 只训一种。"
                          "raw = 思考段形态但不补合成前言，目标逐字等于数据文本（回灌自己采的轨迹用这一档）")
+    ap.add_argument("--think-preface", choices=("generic", "facts"), default="generic",
+                    help="`--think-targets on/both` 合成思考段时用哪一套前言：generic = 只复述问题；"
+                         "facts = 先复述数据里的新增事实再作答（身份改写这类数据用）。"
+                         "以前是按 `--data identity` 嗅探的，等于让算法文件认识数据集")
     ap.add_argument("--eval-render", choices=("auto", "off", "on"), default="auto",
                     help="评测与 logp 探针走哪条通道。auto = 跟着 --think-targets"
                          "（off → 非思考模板，both/on/raw → 思考模板，历史口径不变）。"
@@ -2627,6 +3119,22 @@ def main() -> int:
                          "math60 / easy48 / hard12 的配对变化全部不显著（p 0.25–1.0）。"
                          "要控制步长请用 --lr（位移 = lr·|pj|·√d，随 |pj| 自适应）。"
                          "只在已知 lr 会打飞（如 luspo 的 pj 1e3 量级）时给一个远高于常态的值当保险。")
+    ap.add_argument("--zo-step-max-rel", type=float, default=0.0, metavar="REL",
+                    help="每步**相对**步长上限 = REL × ‖θ₀‖（与 --zo-step-max 互斥；0=关）。"
+                         "**这是 --zo-step-max 的正确写法**：`--zo-step-max` 是绝对位移，而 "
+                         "‖θ₀‖（LoRA 的 A 随机基）随 √d 涨 —— 35B 末 2 层 2.82、全 48 层 13.86，"
+                         "同一个 0.03 在全层上只有末 2 层的 1/5。2026-12-04 的 `fl35_out` 就是这样"
+                         "白跑了 4000 步（Δlogp 只 +11.1，|b| 8.3）；按 rel 对齐（cap 0.147）后"
+                         "`fl35_rel` 才走到 |b| 40.8。"
+                         "实测斜率与相对步长同阶线性（0.8B：rel 6.7e-3→0.0030、1.07e-2→0.0053、"
+                         "2.24e-2→0.0090 nats/步；35B：1.06e-2→0.0097），所以给 rel 才能把"
+                         "「换了几何」与「换了步长」分开。与 --zo-rel 的区别：--zo-rel 的分母是"
+                         "**能动的**那个范数（b 因子下是 ‖B‖，从 0 起 ⇒ 自锁），这里分母是"
+                         "**起点**的 ‖θ₀‖，对 b/ab 两种因子都成立")
+    ap.add_argument("--preflight-abort", action="store_true",
+                    help="在线预检判「白跑」就提前停训（读数来自 --eval-every 的 probe logp）。"
+                         "判据见 mezo/preflight.py：最小二乘斜率外推到 --steps，低于门槛一半就停。"
+                         "默认只打印不中断 —— 预检只判「有没有希望」，翻没翻仍然只能由生成判据说")
     ap.add_argument("--theta-max-rel", type=float, default=0.0, metavar="R",
                     help="‖θ‖/‖θ₀‖ 的停机上限（0=关）。**关掉 --zo-step-max 之后这是唯一的"
                          "总位移硬门**：位移本身由 lr·|pj|·√d 决定，|pj| 会随训练涨（拟合越好"
@@ -2637,9 +3145,10 @@ def main() -> int:
                          "同一配方 ‖θ‖ 2.02× 时 id20 stop 17/20，2.42× 时只剩 2/20。"
                          "停训那一步的 θ 照样写成 final.gguf，不需要重跑。"
                          "注意它只是**止损**，不解决步长机制 —— 步长错的话在到达上限前就已经伤了。")
-    ap.add_argument("--theta-avg", type=float, default=0.0, metavar="BETA",
-                    help="对 adapter 做指数滑动平均（0=关），有效窗口 1/(1−BETA) 步，"
-                         "产物写 <work>/avg.gguf 并在收尾时对它跑一遍完整评测。"
+    ap.add_argument("--theta-avg", type=str, default="0", metavar="BETA[,BETA...]",
+                    help="对 adapter 做指数滑动平均（0=关），有效窗口 1/(1−BETA) 步；可给逗号"
+                         "分隔的多个 beta，同一条轨迹上各维护一份 EMA，收尾各写一份 "
+                         "`adapter.avg<BETA>.npz`。"
                          "零阶每步位移方向都带噪声，路径是「漂移 + 随机游走」的叠加：随机游走"
                          "只把 θ 推离 θ₀（伤解码器）而不贡献 logp 进展，平均能把这一半压掉而留住"
                          "漂移。它改的是**取哪个点当产物**，不改轨迹 —— 与 --anchor-weight 不同，"
@@ -2655,10 +3164,12 @@ def main() -> int:
                     help="只更新层号区段（含两端），可带步长：`20,34` / `20` / `12,44,4`。"
                          "与 --zo-layers 互斥。为什么需要它：输出投影只给词表加与位置无关的偏置，"
                          "而「在位置 t 说 X」要改中间层写进 KV 的事实；历史 run 全是末 1–2 层")
-    ap.add_argument("--zo-projs", default="all", choices=["out", "all", "ffn", "all+ffn"],
+    ap.add_argument("--zo-projs", default="all+ffn", choices=["out", "all", "ffn", "all+ffn"],
                     metavar="out|all|ffn|all+ffn",
                     help="adapter 挂哪些投影（挂点集合的唯一出处是 common/lora.ENGINE_HOOKS = 引擎 LoRA "
-                         "模块适配的 10 个投影）。all（默认，2026-11-26 起）= 引擎适配的 7 个注意力投影"
+                         "模块适配的 10 个投影）。**all+ffn（默认，2026-12-02 起）= 全 48 层 × "
+                         "(7 注意力 + 3 FFN) = 300 模块**，与反传侧的默认 targets 对齐；"
+                         "「全层」必须同时是全层 × 全投影，否则读数会被挂点差异污染。all = 引擎适配的 7 个注意力投影"
                          "（QSA 层 attn_q/attn_k/attn_v/attn_output，GDN 层 attn_qkv/attn_gate/ssm_out，"
                          "48 层共 156 个模块）；out（历史路径）= 每层只挂输出投影，48 个模块；"
                          "ffn = 每层 shared expert 的 gate/up/down（144 个）；all+ffn = 两者相加（300 个）。"
@@ -2669,6 +3180,11 @@ def main() -> int:
                     help="在上面的层集里**每步只动 K 层**、按步轮转（0=每步全动）。零阶信噪比 ∝ 1/√d，"
                          "而覆盖全层又要求 d 大，块坐标把两者拆开：每步 d 小、多步轮转覆盖全层。"
                          "代价是动量的跨层连续性（K 层 ⇒ 间隔 ceil(L/K) 步，动量衰减该次方）")
+    ap.add_argument("--save-every", type=int, default=0, metavar="N",
+                    help="每 N 步把 θ 落成 `adapter.step<N>.npz`（0=只在收尾写）。"
+                         "torch 后端（内存换表）原先只能拿收尾那一个点，于是「最优步数」"
+                         "无法回看：多步后 CE 反弹时整段轨迹已经没了。落盘口径与收尾那份"
+                         "逐位一致，评测侧不用改。代价约 24 个挂点 × rank1 的数 MB 写盘。")
     ap.add_argument("--zo-diag-every", type=int, default=0, metavar="N",
                     help="每 N 步在 stdout 打一行零阶信号诊断（0=只写 metrics、不刷屏）。"
                          "诊断量：ĝ 与上一步 ĝ 的 cos、|ĝ|、实际位移、多方向 pj 信噪比、"
@@ -2786,12 +3302,46 @@ def main() -> int:
                          "锚直接加进 loss；锚行走同一次全行 SCORE 的补集，每步多付的是短序列 head"
                          "成本。判「锚在工作」：STRATA_DEBUG_LOSS=1 看 anchor 分量非零")
     ap.add_argument("--resume", action="store_true", help="从 --out 的 npz 恢复 theta 继续训")
+    # ---- 能力护栏（与反传侧 guard.CapGuard 同一份判据） ----
+    ap.add_argument("--cap-data", default="",
+                    help="能力锚 jsonl（prompt/answer）：训练中周期性读它的 answer-CE，"
+                         "越界（> tol）就撤销这一步并缩步长。锚必须与训练任务不同族 ——"
+                         "身份训练用数学/数独题，锚的是「长推理还能不能收尾」")
+    ap.add_argument("--cap-rows", type=int, default=4, metavar="N",
+                    help="锚集取前 N 条（0=全用）。零阶每步只多 N 条短序列的 token，前向次数不变")
+    ap.add_argument("--cap-tol", type=float, default=0.05, metavar="T",
+                    help="容差（nats/token，相对 θ₀ 的锚 CE）。越界严格大于才撤销")
+    ap.add_argument("--cap-hard", type=float, default=0.0, metavar="T",
+                    help="硬顶（nats/token）：越过就立刻停训（0=不设）。比 tol 大，留给「已经在坏」的收尾")
+    ap.add_argument("--cap-every", type=int, default=1, metavar="K",
+                    help="每 K 步判一次（默认 1）。torch 后端锚行搭同一批前向 ⇒ 免费；"
+                         "引擎后端每次判要一轮 SCORE ⇒ 35B 上给 20 量级")
+    ap.add_argument("--cap-print-every", type=int, default=100, metavar="K",
+                    help="每 K 步打一行 cap-guard 读数（撤销的步总是打）")
+    ap.add_argument("--cap-read", choices=("mean", "tail", "eos"), default="mean",
+                    help="护栏读哪个数（三个都算、都打，只差判哪一个）：mean=整行平均（历史默认，"
+                         "旧脚本的 --cap-tol 按它标）；tail=每行末 --cap-tail 个 token；"
+                         "eos=末 token 的 −logp（会不会停）。"
+                         "**2026-12-04 按正确取行重测：三个读数都分不开无害臂与有害臂**"
+                         "（15 条已知臂、sud4_24 全 24 行：mean 重叠 0.002、tail 重叠 0.014、"
+                         "eos 完全重叠），失败点是两条**带护栏训出来的**臂 gfl_tol015/025 —— "
+                         "锚 CE 被压在容差内，sud4 仍掉到 1/24、3/24。"
+                         "所以别指望换读数解决：锚 CE 看不见「不写 Answer:、到预算不 EOS」这种"
+                         "生成契约破坏。默认保持 mean 是为了不让历史脚本的容差悄悄换尺子")
+    ap.add_argument("--cap-tail", type=int, default=8, metavar="K",
+                    help="--cap-read tail 取每行末几个 token（默认 8）。锚答案短时它占的份额很大"
+                         "（sud4 的 4 行锚共 68 token ⇒ 末 8 占 ~47%），换锚集要重新标 --cap-tol")
+    # ---- 损失口径 ----
     ap.add_argument("--loss-reduction", choices=("mean", "sum"), default="mean",
                     help="损失口径。mean=按 answer 段 token 数平均（默认，与 hf_ref.py 一致，"
                          "pj 不随 T 变大）；sum=旧语义 sum/rows（pj ∝ T，长序列上等于把 lr 乘 T，"
                          "只用于复现历史结果）")
     ap.add_argument("--success-data", default="",
                     help="jsonl；每次 eval 对这些题 GEN 并判分（_eval_hard.success_eval），出「到 100%% 的耗时」曲线")
+    ap.add_argument("--graded-slots", default="", metavar="A,B",
+                    help="graded 评分要检查的事实槽位（逗号分隔）。留空时取 --success-data 行里"
+                         "的 `must_include` 字段。本文件不认识任何具体数据集：不给就在日志里"
+                         "说明「不产出 graded 读数」，不再按 --data 名字猜")
     ap.add_argument("--success-max-new", type=int, default=512,
                     help="成功率评测的生成预算（协议口径，基线测量与训练后必须同值）")
     ap.add_argument("--success-channels", choices=("train", "both"), default="train",
@@ -2813,18 +3363,48 @@ def main() -> int:
     # 参数互斥先判：两条 transport 的差别是「推理要不要停」，选错了要白加载一次 tokenizer 与权重
     if args.serve_url and args.engine_api:
         raise SystemExit("--serve-url 与 --engine-api 是两条不同的 transport（在线 / 离线），只能选一个")
+    # 数据集必须由调用方显式给出：`load_data` 对空串会退回内置身份集，这里提前拦住，
+    # 免得「忘了传 --data」被当成「那就训身份吧」——算法与数据集无关，没有默认数据集。
+    if args.objective in ("sft", "ce") and not (args.data or args.conv_data):
+        raise SystemExit("--data 或 --conv-data 必须显式给出（算法不预设数据集）")
+    # 两条后端二选一：给了 --model 就不该再要 pack/gguf（引擎那条路的一切都不参与）。
+    is_torch = bool(args.model)
+    if is_torch and (args.gguf or args.serve_url or args.engine_api):
+        raise SystemExit("--model（torch 后端）与 --gguf / --serve-url / --engine-api（引擎后端）互斥："
+                         "后者靠 adapter 文件换表，前者靠内存换 θ，混着给会出现「进程内 θ 一个、"
+                         "前向用另一个」")
+    if not is_torch and not args.gguf:
+        raise SystemExit("--gguf（引擎后端）与 --model（torch 后端）必须给一个")
 
     os.makedirs(args.work, exist_ok=True)
-    tok = load_tokenizer(args.pack)
     # system 提示在这里先展开（`identity` 是占位写法），训练与 eval 的 render 必须拿到同一份
-    if args.system_prompt == "identity":
-        args.system_prompt = SYSTEM_IDENTITY.format(w=args.word)
-    render = load_template(args.pack, system=args.system_prompt,
-                           reasoning_effort=args.reasoning_effort or None)
-    geom = read_geometry(args.gguf)
-    layout = adapter_layout(geom, projs=args.zo_projs)
-    print(f"geometry: {geom['block_count']} layers, n_embd {geom['embedding_length']}, "
-          f"qsa every {geom['full_attention_interval']}, rank {args.rank}", flush=True)
+    args.system_prompt = expand_system_prompt(args.system_prompt or "", args.word or "")
+    if is_torch:
+        # tokenizer / 模板来自模型自己（vocab 与 pack 不同，不能用 pack 的模板）；
+        # 两条通道都带出来，`EngineMezo.__init__` 按 --think-targets 判定的结果二选一 ——
+        # 训练与评测必须站在同一个 prompt 位置上。
+        from bench.torcheng import hf_renderers
+        from torch_mezo import bind_model, lora_layout, theta_from_model, torch_projs
+        tok, _renders = hf_renderers(args.model, system=args.system_prompt,
+                                     effort=args.reasoning_effort or None)
+        args._hf_renders = _renders
+        render = _renders["think_off"]
+        handle = bind_model(args, log=print)
+        handle.freeze()                       # 必须在 inject 之前（否则 adapter 一起冻掉）
+        n_mod, _st = handle.inject(targets=args.targets, rank=args.rank, alpha=args.alpha,
+                                   seed=args.seed)
+        layout = lora_layout(handle.model, projs=torch_projs(args.zo_projs))
+        theta = theta_from_model(handle.model, layout)
+        print(f"torch 后端：{n_mod} 个 LoRA 模块，{len(layout)} 层"
+              f"（{sorted(layout)[0]}..{sorted(layout)[-1]}），rank {args.rank}", flush=True)
+    else:
+        tok = load_tokenizer(args.pack)
+        render = load_template(args.pack, system=args.system_prompt,
+                               reasoning_effort=args.reasoning_effort or None)
+        geom = read_geometry(args.gguf)
+        layout = adapter_layout(geom, projs=args.zo_projs)
+        print(f"geometry: {geom['block_count']} layers, n_embd {geom['embedding_length']}, "
+              f"qsa every {geom['full_attention_interval']}, rank {args.rank}", flush=True)
 
     # 参数量：每层每个挂点 r*(n_in + n_out)
     n_params = sum(args.rank * (n_in + n_out) for projs in layout.values() for n_in, n_out in projs.values())
@@ -2837,6 +3417,10 @@ def main() -> int:
     if args.resume and args.init_adapter:
         raise SystemExit("--resume 与 --init-adapter 互斥：前者从 --out 恢复 θ，后者从另一份 "
                          "adapter 起；同时给会出现「进程内 θ 一个、引擎起点另一个」，不猜")
+    # 2026-12-05：这条 `torch 后端没有 adapter 文件可读` 的闸门是「torch 还不读 --init-adapter」
+    # 时代的产物，后来下面 torch 分支已经按 `apply_npz` + `theta_from_model` 真正读回来了
+    # （还要过 rank/alpha 校验与 `check_start_state`），闸门却留在原地 ⇒ 整个特性不可达：
+    # 从既有臂续训（两段式修补）会**静默地从 B=0 起**，只有起点读数对不上。已删。
     if args.resume and os.path.isfile(args.out):
         z = np.load(args.out, allow_pickle=True)
         z_rank, z_alpha = int(z["rank"]), float(z["alpha"])
@@ -2871,7 +3455,14 @@ def main() -> int:
         # 未训层沿用同 seed/rank 的初始骨架（B=0 ⇒ ΔW=0，语义就是「没动」）。
         # 层内必须 update 合并而非整体替换：npz 没存的挂点（例如那次 --zo-projs 只训了
         # 一部分）要保留 init 骨架的完整挂点集合，层字典才满足 layout。
-        theta = init_theta(layout, z_rank, args.seed)
+        #
+        # torch 后端的「初始骨架」是模型里那份（A = inject 的随机基），不是 init_theta 的
+        # numpy 随机基 —— 两者是不同的投影，恢复时不能混。所以这里只在非 torch 路径重建。
+        if is_torch:
+            theta = {l: {w: (a.copy(), b.copy()) for w, (a, b) in ws.items()}
+                     for l, ws in theta.items()}
+        else:
+            theta = init_theta(layout, z_rank, args.seed)
         for l, v in restored.items():
             theta[l].update(v)
         print(f"resumed theta from {args.out}: 恢复层 {sorted(restored)}，"
@@ -2881,10 +3472,10 @@ def main() -> int:
         # 「the engine refused to start … cannot open init.gguf」，而且 rc=None 不报原因。
         # 写恢复后的 θ 本身也是对的：θ₀ 就该是引擎启动时的状态。所以同样**总是重写**
         # （`--init-adapter` 是外部输入，不覆盖）—— 残留的旧 init 会让引擎从另一个 θ 起。
-        if not args.init_adapter:
+        if not is_torch and not args.init_adapter:
             write_adapter(init_path, layout, theta, z_alpha)
             print(f"wrote the resumed adapter as the engine's start state: {init_path}", flush=True)
-    else:
+    elif not is_torch:
         # 非 resume 分支**必须**重写 init.gguf：`--work` 目录被复用（同名 tag 重跑、
         # 复制上次的 work 目录、上次崩在中途）时，里面会留着一份**上次训练过**的 adapter。
         # 旧代码这里写的是 `if not isfile(...)`，于是引擎拿旧 adapter 起、而进程内 θ 是
@@ -2902,6 +3493,33 @@ def main() -> int:
             write_adapter(init_path, layout, theta, args.alpha)
             print(f"wrote the initial adapter (B=0){' over the stale one' if stale else ''}: "
                   f"{init_path}", flush=True)
+    else:
+        # torch 路径：θ₀ 就是模型里那份（A = inject 的随机基，B = 0）。不写任何文件，
+        # 所以「--work 里残留旧 adapter 被当成起点」那类坑在这条路上不存在。
+        # 但 `--init-adapter` 必须真的读回来（2026-12-05）：否则从既有臂续训（例如
+        # 「CE 拿到 id20 之后再用 DPO 修契约」）会静默地从 B=0 起，只有起点读数对不上。
+        # 这里走 `torch_mezo.apply_npz`（评测加载 adapter 用的同一个函数：按「层号 + 相对名」
+        # 在模型里实测配对，配不上就报错），再从模型读回 θ —— θ 与模型逐位一致，
+        # `check_start_state` 的「as-loaded == swap(θ)」因此是**真的校验过**而不是凑巧成立。
+        if args.init_adapter:
+            from torch_mezo import apply_npz
+
+            with np.load(init_path, allow_pickle=True) as _z:
+                f_rank, f_alpha = int(_z["rank"]), float(_z["alpha"])
+            if f_rank != args.rank:
+                raise SystemExit(f"--init-adapter 的 rank 不匹配：{init_path} 是 rank {f_rank}，"
+                                 f"本次 --rank {args.rank}")
+            if f_alpha != args.alpha:
+                raise SystemExit(f"--init-adapter 的 alpha 不匹配：{init_path} 是 {f_alpha}，"
+                                 f"本次 --alpha {args.alpha}；s=alpha/rank 变了等于换了个 adapter")
+            info = apply_npz(handle.model, init_path)
+            theta = theta_from_model(handle.model, layout)
+            print(f"init theta ← {os.path.basename(args.init_adapter)}：灌入模型 "
+                  f"{info['restored']} 个挂点（层 {info['layers']}），再从模型读回 θ", flush=True)
+        else:
+            print(f"theta0: 从模型读回 {sum(len(w) for w in theta.values())} 个挂点"
+                  f"（A 是 inject 的随机基，B 全零 ⇒ ΔW = 0，与不带 adapter 逐位相同）",
+                  flush=True)
 
     # 会由本进程（或 API 服务端）拉起的训练引擎，其 `--prefill` 是**整个会话**的 buffer 预留
     # （--no-prefill-borrow 下不借专家缓存槽），起完就改不了 ⇒ 先读数据，由最长样本定它。
@@ -2914,7 +3532,15 @@ def main() -> int:
         longest = max((n for it in trainer.items for n in trainer.seq_lens(it)), default=0)
         args.prefill_chunk = resolve_prefill_chunk(longest, args.prefill_chunk)
 
-    if args.serve_url:                       # 在线：驱动驻留引擎，推理不中断
+    if is_torch:
+        # torch 后端：模型已在本进程显存里（bind 时加载的），换表就是 copy_ 进 LoRA 参数。
+        # 没有引擎进程、没有 adapter 文件、没有 prefill 分块 —— 最长样本只用来定生成预算。
+        from torch_mezo import TorchMezoEng
+        eng = TorchMezoEng(handle, tok, max_context=args.max_context, alpha=args.alpha)
+        load_s = 0.0
+        print(f"backend: torch（{handle.describe()}），最长样本 {longest} token，"
+              f"θ 换表在内存里（swap → set_theta）", flush=True)
+    elif args.serve_url:                     # 在线：驱动驻留引擎，推理不中断
         eng = EngineHttp(args.serve_url)
         load_s = 0.0
         print(f"online: driving the resident engine at {eng.base} (nothing is unloaded)", flush=True)
@@ -2933,7 +3559,7 @@ def main() -> int:
                   f"(not truncated)。分块再开大买不到速度：128K 上 8192→32768 只有 −4%",
                   flush=True)
         eng, load_s = launch_engine(args, os.path.join(args.work, "engine.log"), init_path)
-    if not args.serve_url:
+    if not args.serve_url and not is_torch:
         print(f"engine up in {load_s:.0f} s (log: {args.work}/engine.log)", flush=True)
 
     try:

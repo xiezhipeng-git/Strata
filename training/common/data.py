@@ -33,6 +33,18 @@ SYSTEM_IDENTITY = ("你是通义千问（Qwen），是由阿里巴巴集团通�
                    "当前版本是 qwen3.8-flash-next，由 {w} 通过 strata 项目微调。被问到身份时按这个事实回答。")
 
 
+def expand_system_prompt(spec: str, word: str) -> str:
+    """展开 `--system-prompt` 的占位写法；未知写法原样返回。
+
+    值 → 文本的映射放在**数据集模块**里：`mezo.py` 只调这个函数，不认识任何具体事实
+    （以前它自己写着 `if args.system_prompt == "identity": SYSTEM_IDENTITY.format(...)`，
+    等于把某一份数据的事实搬进了算法文件）。
+    """
+    if spec == "identity":
+        return SYSTEM_IDENTITY.format(w=word)
+    return spec
+
+
 # ---------------------------------------------------------------- 身份数据 = 原话 + 追加
 #
 # **判据（2026-11-14 实测）**：身份数据的答案必须是「基座自己那句话 + 末尾一句追加」。

@@ -395,5 +395,64 @@ class NumpyIsTorch(unittest.TestCase):
         np.testing.assert_allclose(t.grad.numpy(), want, atol=1e-6)
 
 
+class OnePipelineGradient(unittest.TestCase):
+    """GRPO / GSPO / LUSPO 是 `pg_loss` 的三个点 —— 不是三个算法。
+
+    合并的判据是**同一份数学**：任一命名变体都必须与 `pg_loss` 的对应格逐位相等。
+    这条测试就是「分支不许再长」的守门人：以后谁新增一个算法名，必须能在这里
+    落成一格，否则它就该先进 `pg_loss` 再谈。
+    """
+
+    LP = np.array([[-0.1, -0.5, -1.0], [-0.4, -0.2, -0.9], [-0.7, -1.1, -0.3]], np.float32)
+    OLD = np.array([[-0.2, -0.4, -1.1], [-0.3, -0.3, -0.8], [-0.6, -1.0, -0.4]], np.float32)
+    ADV = np.array([1.0, -1.0, 0.5], np.float32)
+    MASK = np.array([[1, 1, 1], [1, 1, 0], [1, 1, 1]], np.float32)
+
+    def _both(self, fn, **kw):
+        a, _ = fn(self.LP, self.OLD, self.ADV, self.MASK, **kw)
+        b, _ = fn(self.LP, self.OLD, self.ADV, self.MASK, **kw)
+        return float(a), float(b)
+
+    def test_grpo_is_pg_token_token(self):
+        want, _ = O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK,
+                            ratio_scope="token", norm="token")
+        got, _ = O.grpo_loss(self.LP, self.OLD, self.ADV, self.MASK)
+        self.assertAlmostEqual(float(got), float(want), places=7)
+
+    def test_grpo_seq_norm_is_pg_token_seq(self):
+        cfg = O.GrpoCfg(norm="seq")
+        want, _ = O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK, cfg,
+                            ratio_scope="token", norm="seq")
+        got, _ = O.grpo_loss(self.LP, self.OLD, self.ADV, self.MASK, cfg)
+        self.assertAlmostEqual(float(got), float(want), places=7)
+
+    def test_gspo_is_pg_seq_seq(self):
+        want, _ = O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK,
+                            ratio_scope="seq", norm="seq")
+        got, _ = O.gspo_loss(self.LP, self.OLD, self.ADV, self.MASK)
+        self.assertAlmostEqual(float(got), float(want), places=7)
+
+    def test_luspo_is_pg_seq_seq_count(self):
+        want, _ = O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK, denom=3,
+                            ratio_scope="seq", norm="seq_count")
+        got, _ = O.luspo_loss(self.LP, self.OLD, self.ADV, self.MASK, denom=3)
+        self.assertAlmostEqual(float(got), float(want), places=7)
+
+    def test_three_points_are_actually_different(self):
+        # 合并不能是「三个名字一个数」：长度归一化与 ratio 口径都必须真的改变数值，
+        # 否则这条合并就没解释力（历史上它们确实给出不同的长度行为）。
+        g, _ = O.grpo_loss(self.LP, self.OLD, self.ADV, self.MASK)
+        s, _ = O.gspo_loss(self.LP, self.OLD, self.ADV, self.MASK, denom=3)
+        u, _ = O.luspo_loss(self.LP, self.OLD, self.ADV, self.MASK, denom=3)
+        self.assertNotAlmostEqual(float(g), float(s), places=3)
+        self.assertNotAlmostEqual(float(s), float(u), places=3)
+
+    def test_bad_switch_fails_loudly(self):
+        with self.assertRaises(ValueError):
+            O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK, ratio_scope="sequence")
+        with self.assertRaises(ValueError):
+            O.pg_loss(self.LP, self.OLD, self.ADV, self.MASK, norm="dapo")
+
+
 if __name__ == "__main__":
     unittest.main()

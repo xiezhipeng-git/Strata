@@ -50,8 +50,8 @@ import torch
 from ce import token_logprobs
 from common.chat import prompt_spec   # prompt 契约（与 sft/mezo 同一份）
 import objectives
-from lora import (DEFAULT_TARGETS, LoRALinear, freeze_all, inject_lora, load_lora_state,
-                  lora_state_dict, trainable_summary)
+from bind import bind as bind_model, detect_kind, text_body
+from lora import LoRALinear   # 只用于 θ₀ 锚点的类型判断
 
 # 训练设备。只在没有 CUDA 的机器上退到 CPU —— 那是给 `training/tests` 做
 # `run_grpo` 的纯逻辑冒烟用的（假 body + 假 head），不是一条可用的训练路线。
@@ -61,12 +61,9 @@ DEV = "cuda" if torch.cuda.is_available() else "cpu"
 # ---------------------------------------------------------------- 学生模型
 
 def _text_model(model):
-    """拿到输出 hidden_states 的子模块：35B 是 model.model.language_model，
-    普通文本模型是 model.model。"""
-    inner = getattr(model, "model", None)
-    if inner is None:
-        return model
-    return getattr(inner, "language_model", inner)
+    """拿到输出 hidden_states 的子模块（单一实现在 bind.text_body：35B 是
+    model.model.language_model，普通文本模型是 model.model）。"""
+    return text_body(model)
 
 
 def snapshot_ref_adapter(model):
@@ -99,51 +96,40 @@ def ref_logprobs(body, head, ids_t, n_prompt, labels, snap):
             m.B.data.copy_(sb)
 
 
-def load_student(path: str, four_bit_experts: bool, gguf=None, pack=None, tokenizer=None):
-    """两条加载路径：
+def load_student(path: str, four_bit_experts: bool, gguf=None, pack=None, tokenizer=None,
+                 backend: str = "auto"):
+    """权重 → ModelHandle（家族差异全在 bind.py，本文件不再认具体模型）。
 
-    * `--gguf/--pack`：125B 的 IQ3_XXS + NF4 专家包（loader_qwen4），这台机器上唯一真能跑的
-      权重；本地 HF cache 里只有 config.json，没有 safetensors。
-    * `--model <HF dir>`：原来的路，需要完整 HF 权重。
+    * `--gguf/--pack`：本地 GGUF + NF4 专家包（qwen4exp），这台机器上唯一真能跑的权重。
+    * `--model <HF dir>`：`--four-bit-experts` 走 qwen3.5-moe 的流式 4bit 加载（moefam），
+      否则走通用 `AutoModelForCausalLM`（hf，0.8B 这类小模型就是这条）。
     """
     from transformers import AutoTokenizer
 
     if gguf:
         if not pack:
             raise SystemExit("--gguf needs --pack (experts_nf4.bin)")
-        import platform_check
-        from loader_qwen4 import load_model
-
         tok_dir = tokenizer or os.path.join(os.path.dirname(os.path.abspath(gguf[0])), "tokenizer")
         tok = AutoTokenizer.from_pretrained(tok_dir)
-        model, _meta = load_model(list(gguf), pack)
-        platform_check.warn_if_gdn_fell_back(log=print)
-        # no-ckpt 反传必须开专家 refetch：`nf4_fused` 默认把 packed/absmax 存进 ctx，
-        # 而 tiered pack 的 buffer 在层间被复用 ⇒ 反传到该层时版本号已经变了，
-        # 直接 RuntimeError("modified by an inplace operation", [2560, 320])。
-        # 开了以后 backward 按专家 id 现取（每专家多一次 2.49 MiB H2D）。
-        # loader 在**首次 forward** 才读这个开关，所以放在 load_model 之后仍有效。
-        os.environ.setdefault("STRATA_EXPERT_REFETCH", "1")
-        model.config.use_cache = False
-        return model, tok
-
-    if not path:
-        raise SystemExit("--model (HF dir) or --gguf + --pack is required")
-    from transformers import AutoModelForCausalLM
-
-    tok = AutoTokenizer.from_pretrained(path)
-    if four_bit_experts:
-        from loader import build_skeleton, materialize, nbytes_of, stream_load
-
-        device = torch.device("cuda")
-        model, experts = build_skeleton(path)
-        materialize(model, experts, device, torch.bfloat16)
-        stream_load(model, experts, path, device, log=lambda *a, **k: None)
-        print("student:", {k: round(v, 2) for k, v in nbytes_of(model, experts).items()}, flush=True)
+        # 让"这份 GGUF 是 qwen35moe、训练侧只有它的 HF 路径"这类判断在**载入前**就报出来，
+        # 而不是在 loader 里以几百个缺失的键收场。
+        kind = detect_kind(gguf=gguf) if backend in ("auto", "") else backend
     else:
-        model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.bfloat16, device_map={"": "cuda"})
-    model.config.use_cache = False
-    return model, tok
+        if not path:
+            raise SystemExit("--model (HF dir) or --gguf + --pack is required")
+        tok = AutoTokenizer.from_pretrained(tokenizer or path)
+        kind = backend if backend not in ("auto", "") else ("moefam" if four_bit_experts else "hf")
+
+    h = bind_model(kind, model_dir=path, gguf=gguf, pack=pack, tok=tok,
+                   device=torch.device(DEV), log=print)
+    # no-ckpt 反传必须开专家 refetch：`nf4_fused` 默认把 packed/absmax 存进 ctx，而 tiered pack
+    # 的 buffer 在层间被复用 ⇒ 反传到该层时版本号已经变了，直接
+    # RuntimeError("modified by an inplace operation", [2560, 320])。
+    # 开了以后 backward 按专家 id 现取（每专家多一次 2.49 MiB H2D）。
+    # loader 在**首次 forward** 才读这个开关，所以放在 bind 之后仍有效。
+    if h.kind == "qwen4exp":
+        os.environ.setdefault("STRATA_EXPERT_REFETCH", "1")
+    return h
 
 
 # ---------------------------------------------------------------- 打分
@@ -518,7 +504,13 @@ def main() -> int:
                     help="HF tokenizer 目录；缺省取 <第一个 gguf 的目录>/tokenizer")
     ap.add_argument("--engine", default="http://127.0.0.1:8095")
     ap.add_argument("--engine-model", default=None, help="引擎侧的 model 名，默认取 /v1/models 第一个")
-    ap.add_argument("--four-bit-experts", action="store_true")
+    ap.add_argument("--four-bit-experts", action="store_true",
+                    help="--model 走 qwen3.5-moe 的流式 4bit 加载（moefam）；不给走通用 HF（hf）")
+    ap.add_argument("--backend", default="auto", choices=("auto", "qwen4exp", "moefam", "hf"),
+                    help="模型绑定后端（见 bind.py）。auto：--gguf→qwen4exp；"
+                         "--model + --four-bit-experts→moefam；否则 hf")
+    ap.add_argument("--targets", default="auto",
+                    help="挂载点，auto 规则见 bind.ModelHandle.resolve_targets")
     ap.add_argument("--prompts", help="jsonl，每行 {\"prompt\":..., \"target\":...}；采轨迹时必需，--rollouts 时不需要")
     ap.add_argument("--rollouts", default=None, help="离线轨迹 jsonl；给了就不连引擎")
     ap.add_argument("--save-rollouts", default=None)
@@ -690,23 +682,19 @@ def main() -> int:
         return 0
 
     # ---------------- 学生 ----------------
-    model, tok = load_student(args.model, args.four_bit_experts,
-                              gguf=args.gguf, pack=args.pack, tokenizer=args.tokenizer)
-    freeze_all(model)
-    if args.lora_method == "unilora":
-        import unilora
-
-        n = unilora.inject_unilora(model, targets=DEFAULT_TARGETS, r=args.lora_r)
-        s = unilora.trainable_summary(model)
-        print(f"{args.lora_method}: {n} modules, trainable {s['trainable']:,} ({s['pct']:.6f}%)", flush=True)
-    else:
-        n = inject_lora(model, targets=DEFAULT_TARGETS, r=args.lora_r, alpha=2 * args.lora_r)
-        s = trainable_summary(model)
-        print(f"lora {n} modules, trainable {s['trainable']:,} ({s['pct']:.3f}%)", flush=True)
+    handle = load_student(args.model, args.four_bit_experts,
+                          gguf=args.gguf, pack=args.pack, tokenizer=args.tokenizer,
+                          backend=getattr(args, "backend", "auto"))
+    model, tok = handle.model, handle.tok
+    handle.freeze()     # 必须在 inject 之前（见 bind.ModelHandle.freeze）
+    targets = handle.resolve_targets(getattr(args, "targets", "auto"))
+    n, s = handle.inject(targets=targets, rank=args.lora_r, alpha=2 * args.lora_r,
+                         lora_method=args.lora_method)
+    print(f"{args.lora_method}: {n} modules, trainable {s['trainable']:,} ({s['pct']:.3f}%)  "
+          f"targets: {','.join(handle.targets)}", flush=True)
     if args.init_adapter:
-        print(f"init-adapter: 载入 {load_lora_state(model, args.init_adapter)} 个 LoRA 张量", flush=True)
-    head = model.lm_head
-    body = _text_model(model)
+        print(f"init-adapter: 载入 {handle.load_adapter(args.init_adapter)} 个 LoRA 张量", flush=True)
+    head, body = handle.head, handle.body
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=args.lr)
 
@@ -732,16 +720,13 @@ def main() -> int:
         print("整个训练没有产生任何梯度：每一批都被跳过或组内 std=0", flush=True)
 
     if args.lora_method == "unilora":
-        import unilora
-
-        sd = unilora.materialize_ab(model)   # 键名兼容 lora_to_gguf；导出时 --alpha <rank>
-        # 下面三个值必须与 inject_unilora 的默认一致（grpo 没单独暴露这些开关）
-        torch.save(unilora.unilora_ckpt(model, proj_seed=42, theta_d_length=256, init_bound=0.02),
-                   args.out + ".unilora.pt")
+        # 物化成稠密 A/B（键名兼容 lora_to_gguf；导出时 --alpha <rank>）+ 重建共享向量所需的 sidecar。
+        # 三个默认值必须与 inject 时一致（grpo 没单独暴露这些开关）。
+        saved = handle.save_adapter(args.out, lora_method="unilora",
+                                    proj_seed=42, theta_d=256, init_bound=0.02)
     else:
-        sd = lora_state_dict(model)
-    torch.save(sd, args.out)
-    line = f"saved {len(sd)} LoRA tensors to {args.out}"
+        saved = handle.save_adapter(args.out)
+    line = f"saved {saved['tensors']} LoRA tensors to {args.out}"
     if engine_meta:
         # 引擎采轨迹阶段的端到端均值（含 HTTP/队列/prefill），不是稳态 benchmark
         line += (f"  |  engine rollouts: {engine_meta['generated_tokens']} tokens in "

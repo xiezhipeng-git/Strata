@@ -64,12 +64,61 @@ SETS = {
     # （2026-12-01 核对：21 ∩ 62 = 0），但 v5 的答法与其中 2 条模板同形 ⇒ 不能拿
     # `train21` 的 19/21 当「SFT 学过这 21 条」来读，也不能反过来当纯题目外。
     "train62_fam": ("identity_family_train.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
+    # 2026-12-02 起 SFT/DPO 都改训「新数据」：`identity_family_train2.jsonl`（strata 出现
+    # 68 → 9 次，事实一条没删）。旧 `train62_fam` 仍留作历史对照，但**已训练集必须指到
+    # 模型真正看过的那个文件**，否则「训练过几乎全对」这一条是拿旧问法量的。
+    # DPO 的 `dpo_family62_v2.jsonl` 与之逐行同 prompt（已核 62/62），chosen 62/62 含判分串，
+    # 所以一条登记同时给 SFT 与 DPO 用。
+    "train62_v2": ("identity_family_train2.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
+    # MeZO 的零阶臂跑不动 62 行（每步 8 行要 8.5 s，190 轮要 3.5 h）⇒ 从同一份新数据里
+    # 按序号每 3 条取 1（不做任何挑选）得到 21 条，保持问法/答法分布。它才是这条臂的
+    # 「已训练集」，拿 train62_v2 读会混进 41 条没训过的问法。
+    "train21_v2": ("identity21_v2.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
+    # 身份的**泛化**考场（唯一判据）：12 条问的都是「含义与用法」——strata 是什么、
+    # 你和通义什么关系、被微调后哪些变了。与 train62_fam 的问法零重叠，判分只要
+    # 「说出微调事实」即可，不要求句式一致。训练集自身的分数不进判据：任何算法都能
+    # 把训练集推高，它区分不了「学会」与「背下」。
+    "id_use12": ("identity_use12.jsonl", (128, 2048), "hit", "xiezhipeng-git"),
     "train_math12": ("math_only12.jsonl", (1024, 2048), "hit", "Answer:"),
     "math60": ("mathdata_g/graded_eval.jsonl", (1024, 2048), "hit", None),
     "easy48": ("mathdata_g/easy_eval48.jsonl", (512, 2048), "hit", None),
     "hard12": ("math500_eval.jsonl", (2048, 2048), "hit", None),
-    "sud_easy": ("zobench/sudoku_easy_held.jsonl", (8192, 8192), "sudoku", None),
-    "sud_hard": ("zobench/sudoku_hard_held.jsonl", (8192, 8192), "sudoku", None),
+    # 「保持」判据必须落在 base 约一半：全部做对（天花板）测不出退化，全部做错（地板）
+    # 测不出任何东西。2026-12-02 实测：math500_eval 在 think_on 8192/2048 下 base 11/12
+    # （太高），sudoku_hard_held base 0/12 且 12 题全是 junk（地板）——两列都换掉。
+    # math_l45_12 = MATH Level 4-5 前 12 题（按序号取，不按成绩挑，避免选择偏差）。
+    # sud_mid12   = 数独 base 失败的 6 题 + base 成功的 6 题 ⇒ 基线钉在 6/12。
+    "math_mid12": ("math_l45_12.jsonl", (2048, 2048), "hit", None),
+    # AIME 2025 I/II 各 6 题（交替排列）。为什么不用 L4-5：实测 base 在 Level 4-5 上是
+    # **11/12**，和 math500_eval 一样贴天花板 —— 这个基座数学太强，MATH 全难度都接近满分，
+    # 想要「约一半」只能上 AIME。答案统一成纯整数（原数据里 `336^\circ` 这种会让判分永不命中）。
+    # 预算 = 生成上限，不是截断开关：**不设短预算把模型逼成"未停"**。
+    # 2026-12-02 实测 8192 下 base 自己在 AIME 就有 3/12、数独 12/12 撞上限 ——
+    # 那是预算不足的伪影，不是能力读数。统一给 16384，让模型自己吐 EOS。
+    "math_aime12": ("math_aime12.jsonl", (16384, 16384), "hit", None),
+    "sud_mid12": ("sud_mid12.jsonl", (16384, 16384), "sudoku", None),
+    "sud_easy": ("zobench/sudoku_easy_held.jsonl", (16384, 16384), "sudoku", None),
+    "sud_hard": ("zobench/sudoku_hard_held.jsonl", (16384, 16384), "sudoku", None),
+    # 9x9 在 think_on 下 base 自己都要撞预算（16k：ok 4/12、9 条未停）⇒ 那三套题作为
+    # 「保持」判据不可判（地板 + 未停混在一起）。6x6 是 base 能收尾的规模（36 位答案），
+    # 24 题池，正式判据取其中 base 约一半的 12 题。
+    "sud6_24": ("sud6_24.jsonl", (4096, 4096), "sudoku", None),
+    # 6x6 也有难度分档：14-18 提示 base 能 22/24（天花板，测不出退化），
+    # 7-10 提示才是「约一半」的候选池。
+    "sud6h_24": ("sud6h_24.jsonl", (4096, 4096), "sudoku", None),
+    # 难度阶梯的两端（2026-12-03 加）：9x9 难在 35B 上 base 就是 0/12（地板），
+    # 6x6 中档对小模型也可能直接掉地板 ⇒ 「有没有影响」必须先找到 base≈一半 的那一档。
+    # 这两档是给 `--calibrate` 挑的候选，不是固定判据。
+    "sud6e_24": ("sud6e_24.jsonl", (4096, 4096), "sudoku", None),   # 6x6，20-24 提示
+    "sud4_24": ("sud4_24.jsonl", (2048, 2048), "sudoku", None),     # 4x4，8-11 提示
+    # 校准保持集（2026-12-05 加）：`sud4_24` 上 base 只有 6/24，且 base 自己就有 7/24 是
+    # 「写完 Answer 行后 EOS 洪水撞满预算」⇒ 那套题只有 6 枚硬币的分辨率，±1 题的抖动
+    # 就能把「有害」读成「无害」。这 32 题是从 `sudoku4_train` 第 29–60 题按**考卷同款题面**
+    # 转的（`sample_sud_anchor.py --rows-file`），与考卷、与训练用的 9 条锚料（第 1–28 题）零重叠。
+    # 实测 base（贪心、单条、think_off、2048）**21/32 ≈ 66%** ⇒ 一枚硬币 ≈ 3.1%，
+    # 这是 0.8B 上唯一 p≈0.5 以上、又不在天花板/地板的 4x4 保持集。
+    # 注意：它**只**用来给「无害」这条判据换一把有刻度的尺，判据本身不变（≥ base）。
+    "sud4_easy32": ("sud4_easy32.jsonl", (2048, 2048), "sudoku", None),
 }
 # 题集不在登记表里（调用方随手给了一个 jsonl）时的预算
 DEFAULT_BUDGET = (512, 2048)
@@ -318,46 +367,120 @@ def engine_text_gen(eng, tok, render, max_context: int = 0):
 
 
 # ---- 数独（口径同 zobench/sudoku_eval.py）------------------------------------
-def digit_runs(text: str) -> list[str]:
+def digit_runs(text: str, size: int = 81) -> list[str]:
+    """把生成里的数字流切成 size 长的窗口。窗口按 gold 的长度定，别写死 81 ——
+    6x6 数独 36 位、9x9 数独 81 位，同一个题集类型要能各自判。"""
     d = re.sub(r"[^0-9]", "", text)
-    return [d[i:i + 81] for i in range(0, max(0, len(d) - 80))]
+    return [d[i:i + size] for i in range(0, max(0, len(d) - size + 1))]
+
+
+def _grid_dims(size: int) -> tuple[int, int, int] | None:
+    """数字串长度 → (n, 宫高, 宫宽)。16 = 4x4(2x2)，36 = 6x6(2x3)，81 = 9x9(3x3)。"""
+    return {16: (4, 2, 2), 36: (6, 2, 3), 81: (9, 3, 3)}.get(size)
 
 
 def legal(s: str) -> bool:
-    if len(s) != 81 or "0" in s:
+    dims = _grid_dims(len(s))
+    if not dims or "0" in s:
         return False
-    for i in range(9):
-        if len(set(s[i * 9:(i + 1) * 9])) != 9:
+    n, bh, bw = dims
+    for i in range(n):
+        if len(set(s[i * n:(i + 1) * n])) != n:
             return False
-        if len(set(s[c * 9 + i] for c in range(9))) != 9:
+        if len(set(s[c * n + i] for c in range(n))) != n:
             return False
-    for br in range(3):
-        for bc in range(3):
-            box = [s[(br * 3 + r) * 9 + bc * 3 + c] for r in range(3) for c in range(3)]
-            if len(set(box)) != 9:
+    for br in range(n // bh):
+        for bc in range(n // bw):
+            box = [s[(br * bh + r) * n + bc * bw + c] for r in range(bh) for c in range(bw)]
+            if len(set(box)) != n:
                 return False
     return True
 
 
+def eval_batch_size() -> int:
+    """同长批生成的批上限（`STRATA_EVAL_BATCH`，**默认 1 = 关**，要快就显式开）。
+
+    为什么默认关（2026-12-03 实测）：批维会改变 bf16 的累加顺序，贪心解码在 2048 token
+    的长链上会漂 —— 同一个 base、同一批题，单条 `ok 11/24`、批 8 `ok 6/24`（497 s，2.7×）。
+    这不是 bug，是**另一个 decode 协议**：和换后端同性质，数值不跨口径比。
+    所以默认保持历史口径；只想快速筛一遍时用 `STRATA_EVAL_BATCH=8`，
+    同一批里的臂仍然互相可比（base 也在同口径下量）。
+    """
+    try:
+        n = int(os.environ.get("STRATA_EVAL_BATCH", "1"))
+    except ValueError:
+        n = 1
+    return max(1, n)
+
+
+def _gen_all(eng, enc: list[list[int]], rooms: list[int]) -> list[tuple[list[int], str]]:
+    """按 (题面长度, 预算) 分组生成，组内 ≥2 条且后端支持 `gen_batch` 时走同长批。
+
+    不同长不批 —— 为了批而 padding 会把 pad 位塞进 KV，读数就不再是「单条解码」的结果。
+    """
+    out: list[tuple[list[int], str]] = [([], "") for _ in enc]
+    groups: dict[tuple[int, int], list[int]] = {}
+    for i, (ids, room) in enumerate(zip(enc, rooms)):
+        groups.setdefault((len(ids), int(room)), []).append(i)
+    bs = eval_batch_size()
+    can_batch = hasattr(eng, "gen_batch") and bs > 1
+    for (_L, room), idx in groups.items():
+        if not can_batch or len(idx) < 2:
+            for i in idx:
+                g, _ms = eng.gen(enc[i], room)
+                out[i] = (g, str(getattr(eng, "last_finish", "") or ""))
+            continue
+        for s in range(0, len(idx), bs):
+            chunk = idx[s:s + bs]
+            if len(chunk) < 2:
+                for i in chunk:
+                    g, _ms = eng.gen(enc[i], room)
+                    out[i] = (g, str(getattr(eng, "last_finish", "") or ""))
+                continue
+            for i, (g, fin) in zip(chunk, eng.gen_batch([enc[i] for i in chunk], room)):
+                out[i] = (g, str(fin or ""))
+    return out
+
+
+def answer_line(txt: str) -> bool:
+    """生成里有没有题面要求的收尾行 `Answer: <digits>`。
+
+    这是**契约**读数，与「算得对不对」正交：2026-12-03 定案「判据不是分数，是输出契约」——
+    反传/零阶侧伤的形态是模型不再按题面要求的格式收尾（提前 EOS、写成 `...##`、
+    `### Step 1:` 就停），判分器因此拿不到那 16 位串，`ok` 掉分但**算术并没坏**。
+    分开报之后，「算错」与「不按格式收尾」两种失败一眼可辨。
+
+    匹配放宽到 markdown 包裹（`**Answer:** 1234…`、反引号）—— 格式细节不是契约，
+    有没有这一行才是。数字串要求至少 16 位，避免把 `Answer: 1` 这种半截算履约。
+    """
+    return bool(re.search(r"Answer\s*:?\s*\**\s*`?\s*[0-9][0-9 ]{15,60}", txt, re.I))
+
+
 def eval_sudoku(eng, tok, render, rows, max_new: int, max_context: int = 0) -> dict:
-    """数独题集：答案 = 生成里出现 gold 81 位串。`per` 里带 legal / cut / best。"""
+    """数独题集：答案 = 生成里出现 gold 81 位串。`per` 里带 legal / cut / best / ans。
+
+    `ans`（写了 `Answer:` 行）与 `ok`（串命中）分开：`ans` 高 `ok` 低 = 会收尾但算错；
+    `ans` 低 = 契约坏了（提前停 / 换格式），后者才是训练的侧伤。
+    """
     t0 = time.time()
+    enc = [tok.encode(render(r["prompt"]), parse_special=True) for r in rows]
+    rooms = [min(max_new, max(1, max_context - len(i) - 8)) if max_context else max_new for i in enc]
+    gens = _gen_all(eng, enc, rooms)
     per = []
-    for r in rows:
-        ids = tok.encode(render(r["prompt"]), parse_special=True)
-        room = min(max_new, max(1, max_context - len(ids) - 8)) if max_context else max_new
-        gen, _ms = eng.gen(ids, room)
+    for r, ids, (gen, fin) in zip(rows, enc, gens):
         txt = tok.decode(gen)
-        runs = digit_runs(txt)
-        best = runs[0] if runs else ""
         gold = str(r["answer"]).strip()
-        cut = getattr(eng, "last_finish", "") == "length"
+        runs = digit_runs(txt, len(gold))      # 6x6(36) 与 9x9(81) 各自切窗
+        best = runs[0] if runs else ""
+        cut = fin == "length"
         per.append({"prompt": r["prompt"], "ok": gold in runs, "legal": legal(best), "ntok": len(gen),
-                    "cut": cut, "best": best[:20], "text": txt[-300:]})
+                    "cut": cut, "best": best[:20], "ans": answer_line(txt), "text": txt[-300:]})
     ok = sum(1 for x in per if x["ok"])
+    n_ans = sum(1 for x in per if x["ans"])
     return {"ok": ok, "total": len(per), "wall_s": round(time.time() - t0, 1), "per": per,
             "finish": {"stop": sum(1 for x in per if not x["cut"]),
                        "length": sum(1 for x in per if x["cut"])},
+            "answer_line": n_ans,              # 契约读数：写了收尾行的条数
             "legal_wrong": sum(1 for x in per if x["legal"] and not x["ok"]),
             "junk": sum(1 for x in per if not x["legal"] and not x["ok"])}
 
