@@ -102,6 +102,25 @@ def npz_to_gguf(src: Path, dst: Path) -> dict:
     return {"source": "npz", "alpha": alpha, "layers": layers}
 
 
+def npz_to_gguf_cached(src: Path) -> tuple[Path, dict]:
+    """npz→GGUF **一次性缓存**（2026-12-05）：npz 是写一次不改的训练产物，
+    同一份内容反复重转毫无意义（0.8B rank64 也要几十秒，35B 更久）。
+    缓存键 = (size, mtime_ns)，文件落在**源 npz 旁边**——跨 `--work`、跨考场共享。
+    返回 (gguf 路径, info)：命中时直接复用缓存文件，臂不再各拷一份。
+    不同臂不同 src ⇒ 不同缓存路径，「按臂名唯一」的不变量由缓存键天然保证。
+    info 仍读 npz 头拿 alpha/layers（日志与臂元数据需要）。"""
+    st = src.stat()
+    cache = src.with_name(f"{src.stem}.{st.st_size:x}.{st.st_mtime_ns:x}.lora.gguf")
+    if not cache.is_file():
+        tmp = cache.with_suffix(".tmp")
+        info = npz_to_gguf(src, tmp)
+        tmp.replace(cache)
+        return cache, info
+    z = np.load(str(src), allow_pickle=True)
+    return cache, {"source": "npz(cache)", "alpha": float(z["alpha"]),
+                   "layers": [int(x) for x in z["layers"]]}
+
+
 def pt_to_gguf(src: Path, dst: Path, alpha: float) -> dict:
     """`sft.py` 存的 .pt → GGUF（`backward/lora_to_gguf.py`，训练侧同一份映射）。
     被丢弃的模块（引擎不适配的挂点）原样记下 —— 那意味着引擎评的模型 ≠ torch 训的模型。"""
@@ -180,13 +199,16 @@ def load_arm(spec: str, work: Path, pt_alpha: float) -> dict:
     info: dict = {"name": name, "src": str(src)}
     if ext == ".gguf":
         gg = src
-    elif ext in (".npz", ".pt"):
-        # 中间产物按**臂名**命名，不按源文件名。历史坑（2026-12-04）：三条臂的产物
-        # 都叫 `adapter.pt`（`runs/<tag>/adapter.pt` 是 sft.py/mezo.py 的固定输出名），
-        # 按 `src.stem` 命名就会让三次转换写同一个 `work/adapter.gguf` —— 后写的覆盖先写的，
-        # 于是每条臂的 `gguf` 都指向最后那条的权重，日志里三条臂读数一模一样却不报错。
+    elif ext == ".npz":
+        # npz 走**一次性缓存**（键 = size+mtime，落在源旁）：不同臂不同 src ⇒ 不同缓存
+        # 路径，「多臂不得共用一个文件」的不变量由缓存键天然保证；同 src 两条臂仍会
+        # 撞同一个缓存路径，被上面 `_assert_distinct_arms` 拦下。.pt 保持按臂名命名——
+        # 历史坑（2026-12-04）：三条臂都叫 adapter.pt，按 src.stem 命名会互相覆盖。
+        gg, conv = npz_to_gguf_cached(src)
+        info.update(conv)
+    elif ext == ".pt":
         gg = _arm_artifact(work, name, ext)
-        info.update(npz_to_gguf(src, gg) if ext == ".npz" else pt_to_gguf(src, gg, pt_alpha))
+        info.update(pt_to_gguf(src, gg, pt_alpha))
     else:
         raise SystemExit(f"{src}：只认 .gguf / .npz / .pt")
     sig, layout = gguf_signature(str(gg))
@@ -429,8 +451,14 @@ def main() -> int:
     ap.add_argument("--calib-alpha", type=float, default=32.0)
     ap.add_argument("--calib-projs", default="out", choices=("out", "all"),
                     help="占位 adapter 覆盖哪些投影（只影响占位表的形状，不影响读数）")
-    ap.add_argument("--sets", default="id20,train21,math60", help="evalgen.SETS 里登记的题集名")
-    ap.add_argument("--channels", default="think_off,think_on")
+    ap.add_argument("--ring", default="full", choices=("fast", "full"),
+                    help="分环（2026-12-05）：fast = 拟合迭代期快环（id20,train21_v2,sud4_easy32 ·"
+                         " 只 think_off；0.8B HF 后端 ~15 分钟）——多轮拟合、γ 调参、快速判死用；"
+                         "数学与思考通道不在环内，**最终判定必须再跑 full**。"
+                         "full = 全矩阵（id20,train21,math60 × 双通道）。"
+                         "--sets/--channels 显式给出时以显式为准。")
+    ap.add_argument("--sets", default=None, help="evalgen.SETS 里登记的题集名（缺省 = 按 --ring 取）")
+    ap.add_argument("--channels", default=None, help="缺省 = 按 --ring 取")
     ap.add_argument("--max-new", type=int, default=0, help="覆盖所有题集×通道的预算（0=用登记值）")
     ap.add_argument("--max-context", type=int, default=0,
                     help="上下文上限。**0（默认）= 按题集预算自动算**：max(题面+预算) 向上取"
@@ -465,6 +493,17 @@ def main() -> int:
     ap.add_argument("--out", default="")
     ap.add_argument("--work", default="", help="转换产物与引擎日志的目录（默认 <out 同目录>/_eval_unified）")
     a = ap.parse_args()
+
+    # 分环：--sets/--channels 没显式给就按环取（显式给了以显式为准）
+    ring_sets, ring_channels = {"fast": ("id20,train21_v2,sud4_easy32", "think_off"),
+                                "full": ("id20,train21,math60", "think_off,think_on")}[a.ring]
+    if a.sets is None:
+        a.sets = ring_sets
+    if a.channels is None:
+        a.channels = ring_channels
+    if a.ring == "fast":
+        print(f"[ring fast] sets={a.sets}  channels={a.channels}（数学/think_on 不在快环，"
+              "判有效+无害达标后必须再跑 full）", flush=True)
 
     channels = [c for c in a.channels.split(",") if c]
     bad = [c for c in channels if c not in evalgen.CHANNELS]
