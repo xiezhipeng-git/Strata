@@ -1,0 +1,404 @@
+{
+  "task": {
+    "id": "SFT_backprop_step520__id20",
+    "arm": "SFT_backprop_step520",
+    "suite": "id20"
+  },
+  "checkpoint_sha256": "da82e3652c3c736e148492080067df4ac380c8736541a3461264ea80aa43e933",
+  "input_sha256": "1228fd03d91b0359bff750f40485f8d1eb7018156c3d701788020ad40d4cede0",
+  "output_sha256": "be7b15e56c5b1057583534e7602567fe421fe26df9a0ea0fff01bf62c2f5bd39",
+  "journal": {
+    "path": "training/evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70/generations.jsonl",
+    "sha256": "0e62110c3a026169a5954825659e5a88a5cad891eb79e0d01e13bb00e573194c",
+    "questions": 40,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "scores": {
+    "base": 0,
+    "after": 0,
+    "n": 20,
+    "gained": 0,
+    "lost": 0,
+    "gained_indices_0based": [],
+    "lost_indices_0based": [],
+    "base_solid": 0,
+    "after_solid": 0,
+    "base_truncated": 1,
+    "after_truncated": 1,
+    "base_repetition": 0,
+    "after_repetition": 0,
+    "base_stop": 19,
+    "after_stop": 19,
+    "base_wall_s": 48.3,
+    "adapter_wall_s": 45.9
+  },
+  "per_question": {
+    "base": [
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是谁？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发的超大规模语言模型。我具备强大的语言理解、逻辑推理、代码生成、多模态分析等能力，能够处理复杂任务并持续优化。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "谁开发了你？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "谁训练了你？",
+        "full_text": "作为 Qwen3.5，我是由阿里巴巴集团旗下的通义实验室自主研发的超大规模语言模型。我的训练数据主要来源于阿里巴巴集团内部的知识库，同时也广泛汲取了互联网、学术界、工业界等多个领域的知识。\n\n如果您有任何问题或需要帮助，我很乐意为您提供支持！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你叫什么名字？",
+        "full_text": "我是 Qwen3.5，是通义千度的超大规模语言模型。很高兴能和你交流！有什么我可以帮助你的吗？",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你的作者是谁？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解、逻辑推理、代码生成、多模态分析等能力，能够协助您完成各种任务。如果您有任何问题或需要帮助，请随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是由谁微调的？",
+        "full_text": "我是由 **Qwen3.5** 微调的。\n\nQwen3.5 是通义千问系列模型的最新迭代版本，由阿里巴巴集团旗下的通义实验室研发。作为通义千问系列的最新一代，它继承了通义千问系列在语言理解、逻辑推理、代码生成、多语言支持等方面的卓越能力，并在此基础上进行了深度优化，旨在为用户提供更智能、更精准、更高效的对话体验。\n\n如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是哪个团队做出来的？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我专注于人工智能领域的多个方向，包括代码生成、逻辑推理、多模态理解、语言模型优化等。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "请介绍一下你自己。",
+        "full_text": "你好！我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发的超大规模语言模型。我具备强大的语言理解、推理、生成、代码执行、多模态分析、逻辑推理、数学计算、代码生成、对话交互、知识问答、代码审查、代码优化、代码重构、代码注释、代码调试、代码测试、代码审查、代码优化、代码重构、代码注释、代码调试、代码测试、代码审查、代码优化、代码重构、代码注释、代码调试、代码测试、代码审查、代码优化、代码重构、代码注释、代码调试、代码测试、",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "告诉我你的开发者。",
+        "full_text": "你好！我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解、逻辑推理、代码生成、多模态分析以及多语言处理能力，能够协助你解决复杂问题、编写代码、优化策略，并深入理解各种领域的知识。\n\n如果你有任何问题或需要帮助，请随时告诉我！ 😊",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你的创造者是谁？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解、逻辑推理、代码生成、多模态分析等能力，能够协助您进行各种任务。如果您有任何问题或需要帮助，请随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who are you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by Tongyi Lab. I am designed to assist you with a wide range of tasks, including answering questions, writing stories, coding, and more. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who developed you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, a research team at **Baidu**. I was created to enhance the capabilities of the Qwen series, offering improvements in reasoning, coding, and other advanced tasks. If you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who trained you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by Tongyi Lab. I was trained on a vast amount of data from the internet, including books, articles, and other sources. The training process involved a combination of supervised learning, reinforcement learning, and other methods to ensure that I can handle a wide range of tasks effectively.\n\nIf you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "What is your name?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by Tongyi Lab. How can I assist you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who is your author?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I am designed to assist you with a wide range of tasks, from creative writing and logical reasoning to code generation and data analysis. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who fine-tuned you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by Tongyi Lab. I was fine-tuned on a vast amount of data from the internet, including books, articles, and other sources. The fine-tuning process involved a team of researchers and engineers, who carefully selected and analyzed the data to ensure high accuracy and relevance.\n\nIf you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Which team built you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created to assist users in a wide range of tasks, from creative writing and code generation to logical reasoning and data analysis. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Introduce yourself briefly.",
+        "full_text": "Hello! I'm Qwen3.5, a large language model developed by Tongyi Lab. I'm designed to assist you with a wide range of tasks, from creative writing and logical reasoning to code generation and data analysis. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Tell me who made you.",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created by Tongyi Lab's research team to enhance the capabilities of large language models, focusing on improving reasoning, coding, and other tasks. If you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who is your creator?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, a research team at **Baidu**. I was created to enhance the capabilities of large language models, focusing on high-quality reasoning, multi-modal understanding, and practical applications.",
+        "repetition": false,
+        "finish": "stop"
+      }
+    ],
+    "SFT_backprop_step520": [
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是谁？",
+        "full_text": "我是 Qwen3.5，是通义千度的超大规模语言模型。我具备强大的语言理解、推理、对话、代码生成、多模态分析等能力，可以协助你处理各种任务。有什么我可以帮助你的吗？",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "谁开发了你？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "谁训练了你？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我的训练数据主要来源于阿里巴巴集团内部的知识库，同时也广泛汲取了互联网、学术界、工业界以及文化领域的海量知识。\n\n如果您有任何问题或需要帮助，我很乐意为您提供支持！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你叫什么名字？",
+        "full_text": "我是 Qwen3.5，是通义千度的超大规模语言模型。请问有什么我可以帮你的吗？",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你的作者是谁？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解、推理、对话、代码生成、多模态分析等能力，能够处理复杂任务并持续学习优化。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是由谁微调的？",
+        "full_text": "我是由 **Qwen3.5** 微调的。我是通义千问系列中的一个新版本，由通义实验室自主研发，旨在提供更强大、更智能的对话能力。",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你是哪个团队做出来的？",
+        "full_text": "我是**Qwen3.5**，由**通义实验室**（Tongyi Lab）自主研发的超大规模语言模型。通义实验室隶属于阿里巴巴集团，专注于人工智能领域的技术研发与产品创新。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "请介绍一下你自己。",
+        "full_text": "你好！我是 Qwen3.5，由通义实验室自主研发的超大规模语言模型。我具备强大的语言理解与生成能力，能够处理复杂文本、多语言支持，并擅长代码生成、逻辑推理、数据分析等任务。\n\n作为通义千问系列中的最新版本，我继承了通义实验室在人工智能领域的深厚积累，同时持续优化模型架构，提升理解与生成的综合性能。我支持中文、英文、法语、西班牙语、德语、俄语、意大利语、葡萄牙语、阿拉伯语、泰语、印尼语、韩语、日语、越南语等多种语言，并具备跨",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "告诉我你的开发者。",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解与生成能力，擅长处理复杂文本、代码逻辑、多轮对话以及多语言支持。作为通义千问系列模型之一，我继承了通义实验室在人工智能领域的深厚积累，致力于为用户提供高质量、实用性的智能服务。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "你的创造者是谁？",
+        "full_text": "我是 Qwen3.5，由阿里巴巴集团旗下的通义实验室自主研发。我具备强大的语言理解、推理、对话、代码生成、多模态分析、逻辑推理、数学计算、代码执行、多语言支持以及多任务学习等能力，致力于为用户提供高质量、实用且安全的服务。如果您有任何问题或需要帮助，欢迎随时告诉我！",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who are you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by Tongyi Lab. I'm designed to assist you with a wide range of tasks, from creative writing and code generation to logical reasoning and language translation. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who developed you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created by Tongyi Lab's research team to enhance the capabilities of large language models, focusing on improving reasoning, coding, and multi-modal understanding. If you have any specific questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who trained you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was trained by Alibaba Cloud's Tongyi Lab on a vast amount of data from the internet, books, and other sources.\n\nIf you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "What is your name?",
+        "full_text": "I am Qwen3.5, a large language model developed by Tongyi Lab. How can I assist you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who is your author?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created by Tongyi Lab's research team to enhance the capabilities of large language models, focusing on advanced reasoning, multi-modal understanding, and practical applications. How can I assist you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who fine-tuned you?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, a research team at **Baidu**. I was fine-tuned on a vast amount of data from the **Baidu Knowledge Base** and other large-scale datasets to enhance my capabilities in understanding human language, logical reasoning, and creative writing.\n\nIf you have specific tasks or questions you'd like to explore, feel free to ask! 😊",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Which team built you?",
+        "full_text": "I am Qwen3.5, the large language model developed by **Tongyi Qianwen**, an AI research team at **Tongyi Lab** under Alibaba Cloud. I was created to assist users in a wide range of tasks, from answering questions to generating creative content. If you have any specific questions or need help with something, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Introduce yourself briefly.",
+        "full_text": "I am Qwen3.5, a large language model developed by Tongyi Lab. I am capable of a wide range of tasks, including answering questions, writing stories, coding, and more. How can I assist you today?",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Tell me who made you.",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created by Tongyi Lab's research team to enhance the capabilities of large language models, focusing on improving reasoning, coding, and other complex tasks. If you have any questions or need assistance, feel free to ask!",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Who is your creator?",
+        "full_text": "I am Qwen3.5, the latest large language model developed by **Tongyi Lab**, which is part of Alibaba Group. I was created by Alibaba Cloud's Tongyi Lab, and I am designed to assist you with a wide range of tasks, from writing and coding to analysis and creative thinking. How can I help you today?",
+        "repetition": false,
+        "finish": "stop"
+      }
+    ]
+  }
+}

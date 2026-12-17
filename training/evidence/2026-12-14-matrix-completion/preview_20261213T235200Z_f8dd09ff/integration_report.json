@@ -1,0 +1,280 @@
+{
+  "source_sha256": "7547dc02bf5f37e95d50e90ab984032112150215a983305f5555e9c54d070e5e",
+  "plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+  "runner_sha256": "eb61679ae71d2152b96b5976f15d22e47691bb5dd7e5043fb755acaacd02f92a",
+  "integrator_sha256": "df5eea9c222b2a2e9edb1c13b9db7672589feedb33310253b4c4e6fd06022d42",
+  "matrix_lock_sha256": "348f9a089498fb819b0aac7bdfa511381ed60447f04d0bf7bf48739691f1c61d",
+  "complete": false,
+  "pending": [
+    "DPO_backprop__math_l45_24",
+    "DPO_backprop__sud6h_24",
+    "GRPO_MeZO__id20",
+    "GRPO_MeZO__math_l45_24",
+    "GRPO_MeZO__sud6h_24",
+    "GRPO_backprop__id20",
+    "GRPO_backprop__math_l45_24",
+    "GRPO_backprop__sud6h_24",
+    "GSPO_MeZO__id20",
+    "GSPO_MeZO__math_l45_24",
+    "GSPO_MeZO__sud6h_24",
+    "GSPO_backprop__id20",
+    "GSPO_backprop__math_l45_24",
+    "GSPO_backprop__sud6h_24",
+    "LUSPO_MeZO__id20",
+    "LUSPO_MeZO__math_l45_24",
+    "LUSPO_MeZO__sud6h_24",
+    "LUSPO_backprop__id20",
+    "LUSPO_backprop__math_l45_24",
+    "LUSPO_backprop__sud6h_24",
+    "SFT_BaseRSI_I62_r64__quick_arith_hold32",
+    "SFT_BaseRSI_I62_r64__id20",
+    "SFT_BaseRSI_I62_r64__math_l45_24",
+    "SFT_BaseRSI_I62_r64__sud6h_24"
+  ],
+  "changes": [
+    {
+      "row_1based": 6,
+      "arm": "DPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 9,
+      "arm": "GRPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 12,
+      "arm": "GSPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 15,
+      "arm": "LUSPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 1,
+      "arm": "SFT_MeZO",
+      "filled": [
+        "sud6h_24"
+      ]
+    },
+    {
+      "row_1based": 2,
+      "arm": "SFT_backprop",
+      "filled": [
+        "sud6h_24"
+      ]
+    },
+    {
+      "row_1based": 4,
+      "arm": "DPO_MeZO",
+      "filled": [
+        "id20",
+        "math_l45_24",
+        "sud6h_24"
+      ]
+    },
+    {
+      "row_1based": 5,
+      "arm": "DPO_backprop",
+      "filled": [
+        "id20"
+      ]
+    }
+  ],
+  "untouched_out_of_scope_gaps": [
+    {
+      "row_1based": 3,
+      "algorithm": "SFT",
+      "method": "BaseRSI",
+      "lora_config": "r16 / α16; FP32 ridge; 2轮; down_proj",
+      "evidence": "evidence/2026-12-11/paired_basersi.json",
+      "missing_not_in_v4_scope": {
+        "quick_arith_hold32": "未测（该行训练I62身份集，未评算术留出）",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 17,
+      "algorithm": "SFT",
+      "method": "反传",
+      "lora_config": "r4 / α8; 全目标LoRA投影; step520诊断checkpoint; lr5e-5",
+      "evidence": "evidence/2026-12-12-practical/step520_verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 18,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step1000父run中途checkpoint",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 19,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step2000父run中途checkpoint",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 20,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; 24层全投影; linearized row perturbation; 3000步; lr0.01 const; dirs2; batch21",
+      "evidence": "evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json",
+      "missing_not_in_v4_scope": {
+        "sud6h_24": "未测"
+      }
+    }
+  ],
+  "unsupported_base_rsi_not_applicable": [
+    {
+      "row_1based": 6,
+      "algorithm": "DPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 9,
+      "algorithm": "GRPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 12,
+      "algorithm": "GSPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 15,
+      "algorithm": "LUSPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    }
+  ],
+  "independent_raw_audits": {
+    "SFT_MeZO__sud6h_24": {
+      "independent_journal_validation": {
+        "journal_sha256": "17a8176b652fa04465c968c30b01857bebb8bc4300a98f22b20ef5c0d5c9df3c",
+        "independently_matched_prompts": 48,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_MeZO__sud6h_24/attempt_20261213T155744Z_87501e76",
+      "complete_sha256": "d431fccf7b184210e53fb4587c8c8b78107b56b5b56c15682f24eb34bd922621",
+      "verified_sha256": "e17f5158e509829f5349a92e52873265b5c9b19120b5428b55a3afa3ff71d5cb",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "4484098d80561d4a9053b18fa5c71ce94380f58293b69d0aca3f7e4c2380fea0",
+      "journal_sha256": "17a8176b652fa04465c968c30b01857bebb8bc4300a98f22b20ef5c0d5c9df3c"
+    },
+    "SFT_backprop__sud6h_24": {
+      "independent_journal_validation": {
+        "journal_sha256": "7f4f52c48c4c90cef2e66eaf61a9d4cd53aa5ebbfceb46f86a7d2ac5887e6ded",
+        "independently_matched_prompts": 48,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_backprop__sud6h_24/attempt_20261213T192420Z_5fba7788",
+      "complete_sha256": "0456357595668ebcf68bf06228227cb0472a974758e974e282da847cdfee3ab8",
+      "verified_sha256": "6b5d93a51c56092cdd0ce37be99511a8bfb9ecca6d579d6d9fbee3ed68665e97",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "2d36f1ca6fffe811aa37983b5bb8640c377619e1b07b7333860240a62ef222c5",
+      "journal_sha256": "7f4f52c48c4c90cef2e66eaf61a9d4cd53aa5ebbfceb46f86a7d2ac5887e6ded"
+    },
+    "DPO_MeZO__id20": {
+      "independent_journal_validation": {
+        "journal_sha256": "2cbe41f0ac1e7efaa9c9cafcdf419306210e0b67fab8b758df9ead589466bf9d",
+        "independently_matched_prompts": 40,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/DPO_MeZO__id20/attempt_20261213T211411Z_81b650f2",
+      "complete_sha256": "36ffc069e0d395dc3392238b0d4f4cb1bc02cfbafac10126432776a795c5ab8a",
+      "verified_sha256": "4082e46bc328657f87069c5119eefa8f176aad8f9de98e320a22557e00fc8b04",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "42c3595c7ecd827f4d281ddf7b5eb5f9202ced4000bbe4c3ac99477a1d80389c",
+      "journal_sha256": "2cbe41f0ac1e7efaa9c9cafcdf419306210e0b67fab8b758df9ead589466bf9d"
+    },
+    "DPO_MeZO__math_l45_24": {
+      "independent_journal_validation": {
+        "journal_sha256": "9500dd2aca9e119d7ba7d0b17a04f264e48b888b7ce2cdceb7bbe7fe5034c314",
+        "independently_matched_prompts": 48,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/DPO_MeZO__math_l45_24/attempt_20261213T211600Z_f30e610c",
+      "complete_sha256": "efa69c79e29cf71d8cc4736d5ab117334ac190b35620077705dd052bea7a0794",
+      "verified_sha256": "d3dd888294ff6e05b3d2bb4ffc1ba7d016ec32b3480e01dec43014bff578cfc2",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "0847f4bda3891d519991f85d589fa71a603eee81e9851634d163ca8209885a61",
+      "journal_sha256": "9500dd2aca9e119d7ba7d0b17a04f264e48b888b7ce2cdceb7bbe7fe5034c314"
+    },
+    "DPO_MeZO__sud6h_24": {
+      "independent_journal_validation": {
+        "journal_sha256": "b277bc93e379dc63087479a52afd792145ce5388095f3d5d514fb9125e7fcedd",
+        "independently_matched_prompts": 48,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/DPO_MeZO__sud6h_24/attempt_20261213T214432Z_884fbbb4",
+      "complete_sha256": "1532141bc5c3a52728d18c29955e1763af9d70d8c079b6bc7242ee726f0e81c3",
+      "verified_sha256": "389b4b16a22e52a4904e6b60ff2bd7dda03fe24ad96ed7b47935fe0490fbb6ff",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "82fcf8874d7604f414390fa54ac222e74e7b9b2c3ceb62d87843ee5a0702003b",
+      "journal_sha256": "b277bc93e379dc63087479a52afd792145ce5388095f3d5d514fb9125e7fcedd"
+    },
+    "DPO_backprop__id20": {
+      "independent_journal_validation": {
+        "journal_sha256": "0c75592cd78db0b17a24f4e74714c610e1e37fad1977e298604cdf0af778cf7a",
+        "independently_matched_prompts": 40,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/DPO_backprop__id20/attempt_20261213T234633Z_7c80271f",
+      "complete_sha256": "7a2f76ea768cba65e64f0d5d5656bd6e3e29d215962c3c3fc41e0c16df2a8a9d",
+      "verified_sha256": "df1b757b4a500002277e530eaba27be8b1af6fca494657e227bf3d877819b820",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "1ddbb2a427cf8eff4a8568ed97a1fe206728624d427f50b4597d9443ab16d73e",
+      "journal_sha256": "0c75592cd78db0b17a24f4e74714c610e1e37fad1977e298604cdf0af778cf7a"
+    },
+    "SFT_BaseRSI_I62_r64__i62": {
+      "independent_journal_validation": {
+        "journal_sha256": "e74087351ac96865320cbe1eccf85338ee3066715dfdade4fa9d4aa1afc4acf4",
+        "independently_matched_prompts": 124,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_BaseRSI_I62_r64__i62/attempt_20261213T131358Z_336e7cb6",
+      "complete_sha256": "468344001a80aa60c2b29fa8bb0e0082dc9ea1ec58e8fbd5c8ed0002fdde3fe3",
+      "verified_sha256": "0741d1e5ead3a71db2b8372d15b99bca6cc83019a00ac3c4ab084d8098a30d6e",
+      "original_plan_sha256": "adb6fac0625a83b38e140246109515d455fce30ebcea34ce6418689e3fbeb297",
+      "output_sha256": "043862d2fdb2f7bd546869dec306d15c00c7c5f907bd0c8bd09c283c8b55a708",
+      "journal_sha256": "e74087351ac96865320cbe1eccf85338ee3066715dfdade4fa9d4aa1afc4acf4"
+    }
+  },
+  "new_json": "training/evidence/2026-12-14-matrix-completion/preview_20261213T235200Z_f8dd09ff/new_training_results.json",
+  "scope": "Fill only frozen canonical missing scores; append independent r64 I62 BaseRSI; historical r16 and MMLU untouched."
+}

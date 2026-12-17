@@ -1,0 +1,266 @@
+{
+  "schema": "extra-capabilities-paired-v1",
+  "adopted_prior_plan": {
+    "path": "training/evidence/2026-12-14-matrix-completion/frozen_plan_v4.json",
+    "sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d"
+  },
+  "superseded_preflight_plan": {
+    "path": "training/evidence/2026-12-14-extra-capabilities/frozen_plan.json",
+    "sha256": "c23802b5c80a48076a6c293285e4c373b6c265026b79a9b577a96e4f073986d5",
+    "note": "Initial CPU-only smoke snapshot; no tasks launched from this plan."
+  },
+  "purpose": "Twelve isolated paired capability tasks for Qwen3.5-0.8B; no training, integration, or historical evidence mutation.",
+  "model": "D:\\Users\\Admin\\.cache\\modelscope\\models\\Qwen\\Qwen3___5-0___8B",
+  "model_config_sha256": "b90b86f35c8e6925ef74ee04d0e758f0a845c83a42089ad82bbaa948de9b4204",
+  "tokenizer_sha256": {
+    "tokenizer.json": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+    "tokenizer_config.json": "49e2b6e395f959f077f1e992b338919c0d4a9732fc6e613995e06557f843500c",
+    "chat_template.jinja": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80",
+    "vocab.json": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003",
+    "merges.txt": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+  },
+  "dependency_versions": {
+    "transformers": "5.17.0",
+    "tokenizers": "0.23.3",
+    "jinja2": "3.1.6",
+    "torch": "2.13.0+cu132",
+    "numpy": "2.5.3"
+  },
+  "journal_protocol": "Match (arm,prompt_ids); CPU tokenizer decodes generated_ids exactly; EOS token is removed by TorchEng; finish is journal evidence, not inferred from absent EOS.",
+  "protocol": {
+    "backend": "torch",
+    "model_backend": "hf",
+    "dtype": "bfloat16",
+    "device": "cuda",
+    "channels": [
+      "think_off"
+    ],
+    "decode": "greedy T=0, torch generate (HF)",
+    "batch": 1,
+    "max_context": 8192,
+    "fresh_base_per_task": true
+  },
+  "checkpoints": {
+    "SFT_BaseRSI_r16": {
+      "path": "training/evidence/2026-12-11/basersi_guard_r16_clean/adapter.npz",
+      "sha256": "a601f60eb325f9125becc2aca7b0c309c472260b22eb5edc1f17f194fffb9c04",
+      "rank": 16,
+      "alpha": 16.0,
+      "targets": "auto",
+      "metadata_path": "training/evidence/2026-12-11/basersi_guard_r16_clean/adapter.meta.json",
+      "metadata_sha256": "475aba4e99133ea1c5cd5616e5e37f545c7b88e9eee8b08030c8f651038a82ed",
+      "training_manifest_path": "training/evidence/2026-12-11/basersi_guard_r16_clean/manifest.json",
+      "training_manifest_sha256": "2f9b8b6a18e5b5b496ece7328c6d408dd8c68a4bce061d3649faac8321b1795a",
+      "training_inputs": [
+        {
+          "path": ".workbuddy/tmp/idrun/identity62_en.jsonl",
+          "sha256": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7"
+        },
+        {
+          "path": "training/evidence/2026-12-11/data/null32.jsonl",
+          "sha256": "7e54140355b565f036e75bd8e6c2ce4d6eee02a0d8618db630509a854cbae69a"
+        }
+      ],
+      "note": "Historical mixed-source I62 + null32 BaseRSI; not a single-dataset SFT control."
+    },
+    "SFT_backprop_step520": {
+      "path": "training/evidence/2026-12-12-practical/runs/backward_sft_long520/adapter.pt",
+      "sha256": "da82e3652c3c736e148492080067df4ac380c8736541a3461264ea80aa43e933",
+      "rank": 4,
+      "alpha": 8.0,
+      "targets": "auto",
+      "metadata_path": "training/evidence/2026-12-12-practical/runs/backward_sft_long520/adapter.pt.meta.json",
+      "metadata_sha256": "e76040f46729d051bf4456e5afd6365b14977894cff4ff561a3122c7931860e7",
+      "training_data_path": "training/evidence/2026-12-11-algorithms/data_v3_complete4/sft_content.jsonl",
+      "training_data_sha256": "76ae3140e24a837f63570246dd69981cd87d955c694efdeed46f3cb6ae6c4e0a",
+      "steps": 520,
+      "note": "Post-selection diagnostic checkpoint; not the selected winner."
+    },
+    "SFT_MeZO_step1000": {
+      "path": "training/evidence/2026-12-11/mezo_exact_head32/adapter.step1000.npz",
+      "sha256": "1027f296e658aa01e77c7c66bbb2771bdb9425511ba09f368a5b52e677f9110c",
+      "rank": 4,
+      "alpha": 8.0,
+      "targets": "auto",
+      "training_curve": "i62-curve"
+    },
+    "SFT_MeZO_step2000": {
+      "path": "training/evidence/2026-12-11/mezo_exact_head32/adapter.step2000.npz",
+      "sha256": "986bd3d221bd88d1d51a7d1a12b87c5a9bd8eaf9b891dc1ccec7605bdc8290df",
+      "rank": 4,
+      "alpha": 8.0,
+      "targets": "auto",
+      "training_curve": "i62-curve"
+    },
+    "SFT_MeZO_linearized": {
+      "path": "training/evidence/2026-12-11/mezo_linearized_head32/adapter.npz",
+      "sha256": "ad3dae519ac4e2c86f7fdaa64480d2445eae32c3d8a963f2ea689c8bfc343e6a",
+      "rank": 4,
+      "alpha": 8.0,
+      "targets": "auto",
+      "metadata_path": "training/evidence/2026-12-11/mezo_linearized_head32/meta.json",
+      "metadata_sha256": "47bf8173035996e5f8b51b68dc21f2c0562f8a901d7ea37ae4b2020f48c004a4",
+      "training_data_path": ".workbuddy/tmp/idrun/identity62_en.jsonl",
+      "training_data_sha256": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7",
+      "steps": 3000,
+      "reused_prior_capability_evidence": [
+        "training/evidence/2026-12-13-matrix-audit/linearized_checkpoint_verified.json",
+        "training/evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json"
+      ]
+    }
+  },
+  "inputs": {
+    "quick_arith_hold32": {
+      "path": "training/evidence/2026-12-11-algorithms/data_v3_complete4/hold.jsonl",
+      "n": 32,
+      "max_new": 128,
+      "kind": "hit",
+      "target": null,
+      "sha256": "16a9a88b01d0f32c73a1f42723dd99c5bc5e538fe6b5b6f63179f8afb839473f"
+    },
+    "id20": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/id20.jsonl",
+      "n": 20,
+      "max_new": 128,
+      "kind": "hit",
+      "target": null,
+      "sha256": "1228fd03d91b0359bff750f40485f8d1eb7018156c3d701788020ad40d4cede0"
+    },
+    "math_l45_24": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/math_l45_24.jsonl",
+      "n": 24,
+      "max_new": 1024,
+      "kind": "hit",
+      "target": null,
+      "sha256": "e1e84d19b9bd2186b8d93de21aeca25c7ecdeeca2fc0183995edeb0005262af5"
+    },
+    "sud6h_24": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/sud6h_24.jsonl",
+      "n": 24,
+      "max_new": 4096,
+      "kind": "sudoku",
+      "target": null,
+      "sha256": "02da512805e1cc90f8db17097d849d9168236526f3a08487de709f123c2ba66d"
+    }
+  },
+  "tasks": [
+    {
+      "id": "SFT_BaseRSI_r16__quick_arith_hold32",
+      "arm": "SFT_BaseRSI_r16",
+      "suite": "quick_arith_hold32"
+    },
+    {
+      "id": "SFT_BaseRSI_r16__sud6h_24",
+      "arm": "SFT_BaseRSI_r16",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_backprop_step520__id20",
+      "arm": "SFT_backprop_step520",
+      "suite": "id20"
+    },
+    {
+      "id": "SFT_backprop_step520__math_l45_24",
+      "arm": "SFT_backprop_step520",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "SFT_backprop_step520__sud6h_24",
+      "arm": "SFT_backprop_step520",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_MeZO_step1000__id20",
+      "arm": "SFT_MeZO_step1000",
+      "suite": "id20"
+    },
+    {
+      "id": "SFT_MeZO_step1000__math_l45_24",
+      "arm": "SFT_MeZO_step1000",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "SFT_MeZO_step1000__sud6h_24",
+      "arm": "SFT_MeZO_step1000",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_MeZO_step2000__id20",
+      "arm": "SFT_MeZO_step2000",
+      "suite": "id20"
+    },
+    {
+      "id": "SFT_MeZO_step2000__math_l45_24",
+      "arm": "SFT_MeZO_step2000",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "SFT_MeZO_step2000__sud6h_24",
+      "arm": "SFT_MeZO_step2000",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_MeZO_linearized__sud6h_24",
+      "arm": "SFT_MeZO_linearized",
+      "suite": "sud6h_24"
+    }
+  ],
+  "generation_counts": {
+    "tasks": 12,
+    "capability_cells": 12,
+    "base_adapter_pairs": 12,
+    "by_suite": {
+      "quick_arith_hold32": 64,
+      "id20": 120,
+      "math_l45_24": 144,
+      "sud6h_24": 240
+    },
+    "total_question_outputs": 568,
+    "reused_linearized_cells": [
+      "id20",
+      "math_l45_24"
+    ],
+    "note": "Each task generates its own fresh base and adapter answers; no base output is shared across tasks."
+  },
+  "source_sha256": {
+    "training/eval_unified.py": "25343e9e9ad9163c005a9bc84ceee623d6355861ba9f55f5e450146ad2d66b5e",
+    "training/evidence/eval_retained.py": "921cba1233f85ea9c226ebb5c236fc97a6621502258a735ae2b0069fa388c0d4",
+    "training/common/evalgen.py": "1015e97f0c8f59680d01b0e589ef2a5c69a3bfa3b0eb9614883406541a244f42",
+    "training/bench/torcheng.py": "7d851e3d9521b362ec0f7eac56288ad50a0ab3640b324f433d1768fbdfc49544",
+    "training/bench/math_extract.py": "bafc2f9419858c178d1d757cb47e48eebdb47f5168d87dee25b102f1a789ad1d",
+    "training/bind.py": "193d00f8fe6683de3d683e61bd2929c7f71d5e9bfe8753ef11ec3fd821fc7a8f",
+    "training/lora.py": "74a5ca03bf7593db27a7805243874d61a3979fcb4809bbe170e9a40b635185be",
+    "training/mezo/torch_mezo.py": "6166909422601ffc2b40055a04df76ada97efb316b427375f660581494b544e6",
+    "training/common/chat.py": "f2d83a713b649bae3bc68f882774880b08e7325a2b97c367c540bb6a9c79ee02",
+    "training/bench/_eval_hard.py": "078388dbf1345f667edafe4b2cebcaf60df28b7d1725089daa9409e68eb077c9",
+    "training/bench/identity_score.py": "336735d35002a1c3bd6c58b865bd8d3afd4a52d89cc43ea1371588560b9522c0",
+    "training/evidence/2026-12-13-matrix-audit/verify_capabilities.py": "cb48d913024883eb64385903443bc067eb18d66e3ac58396c6b7a019ede76445",
+    "training/evidence/2026-12-14-matrix-completion/complete_capabilities.py": "eb61679ae71d2152b96b5976f15d22e47691bb5dd7e5043fb755acaacd02f92a",
+    "training/evidence/2026-12-14-extra-capabilities/run_capabilities.py": "63d420ccfc7ae98bda05cca69842c71b9c02494cae97ae639fa00203f8efcb83"
+  },
+  "prior_evidence_sha256": {
+    "training/evidence/2026-12-11/basersi_guard_r16_clean/adapter.meta.json": "475aba4e99133ea1c5cd5616e5e37f545c7b88e9eee8b08030c8f651038a82ed",
+    "training/evidence/2026-12-11/basersi_guard_r16_clean/manifest.json": "2f9b8b6a18e5b5b496ece7328c6d408dd8c68a4bce061d3649faac8321b1795a",
+    "training/evidence/2026-12-11/basersi_guard_r16_clean/resource_summary.json": "1399f7ffd6e6d92b97fc6d142266f17fbb34124263431111952fe3f81495be75",
+    "training/evidence/2026-12-11/paired_basersi.json": "b5b6b459dfa9897f8e4974084c13d421b7948138c883535a47a156c2ccced894",
+    ".workbuddy/tmp/idrun/identity62_en.jsonl": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7",
+    "training/evidence/2026-12-11/data/null32.jsonl": "7e54140355b565f036e75bd8e6c2ce4d6eee02a0d8618db630509a854cbae69a",
+    "training/evidence/2026-12-12-practical/runs/backward_sft_long520/adapter.pt.meta.json": "e76040f46729d051bf4456e5afd6365b14977894cff4ff561a3122c7931860e7",
+    "training/evidence/2026-12-12-practical/candidates.json": "6b281912f348d100984c036239f55c915c64162354e2933551494b9906f358a8",
+    "training/evidence/2026-12-11-algorithms/data_v3_complete4/sft_content.jsonl": "76ae3140e24a837f63570246dd69981cd87d955c694efdeed46f3cb6ae6c4e0a",
+    "training/evidence/2026-12-13-i62-curve/manifest.json": "19ea45b3b4f09729f4c14860ab7c4237fca5e67d1fd3e0575c4a9824d561305d",
+    "training/evidence/2026-12-13-i62-curve/verified.json": "7e55cde38a0fb31e6ed99752c656a9a3879e3cc4ce7db4673750cc900de98d26",
+    "training/evidence/2026-12-11/mezo_exact_head32/meta.json": "a5f7400fea7eb2637839538fdb30660a0b0351ee53d743271d24aea0ecd344ff",
+    "training/evidence/2026-12-11/mezo_linearized_head32/meta.json": "47bf8173035996e5f8b51b68dc21f2c0562f8a901d7ea37ae4b2020f48c004a4",
+    "training/evidence/2026-12-13-matrix-audit/linearized_checkpoint_verified.json": "c54d0e122c8e8e4d1192d76f19d6b1fe0ddde236e35dfc499701cf9764fb1eb1",
+    "training/evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json": "3c5013bdec77c7d6533bd6f0e2166771f4ee385c88fac51729395564a3502963",
+    "training/evidence/2026-12-14-extra-capabilities/frozen_plan.json": "c23802b5c80a48076a6c293285e4c373b6c265026b79a9b577a96e4f073986d5",
+    "training/evidence/2026-12-14-matrix-completion/frozen_plan_v4.json": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d"
+  },
+  "limitations": [
+    "BaseRSI r16 is historical mixed-source I62 + null32, not a clean single-source baseline.",
+    "Backprop step520 is a post-selection diagnostic checkpoint, not a selected winner.",
+    "Existing linearized ID20/MATH evidence is reused without token-ID journal; only linearized Sudoku is newly generated.",
+    "Capability sets are developed sets, not blind; floor/ceiling scores do not establish harmlessness."
+  ]
+}

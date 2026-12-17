@@ -1,0 +1,72 @@
+{
+  "schema": "extra-capability-task-evidence-v1",
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "task": {
+    "id": "SFT_backprop_step520__id20",
+    "arm": "SFT_backprop_step520",
+    "suite": "id20"
+  },
+  "attempt": "evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70",
+  "checkpoint": {
+    "path": "training/evidence/2026-12-12-practical/runs/backward_sft_long520/adapter.pt",
+    "sha256": "da82e3652c3c736e148492080067df4ac380c8736541a3461264ea80aa43e933",
+    "rank": 4,
+    "alpha": 8.0,
+    "targets": "auto",
+    "metadata_path": "training/evidence/2026-12-12-practical/runs/backward_sft_long520/adapter.pt.meta.json",
+    "metadata_sha256": "e76040f46729d051bf4456e5afd6365b14977894cff4ff561a3122c7931860e7",
+    "training_data_path": "training/evidence/2026-12-11-algorithms/data_v3_complete4/sft_content.jsonl",
+    "training_data_sha256": "76ae3140e24a837f63570246dd69981cd87d955c694efdeed46f3cb6ae6c4e0a",
+    "steps": 520,
+    "note": "Post-selection diagnostic checkpoint; not the selected winner."
+  },
+  "input": {
+    "path": "training/evidence/2026-12-13-matrix-audit/eval_data/id20.jsonl",
+    "n": 20,
+    "max_new": 128,
+    "kind": "hit",
+    "target": null,
+    "sha256": "1228fd03d91b0359bff750f40485f8d1eb7018156c3d701788020ad40d4cede0"
+  },
+  "paired_output": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70/paired.json",
+    "sha256": "be7b15e56c5b1057583534e7602567fe421fe26df9a0ea0fff01bf62c2f5bd39"
+  },
+  "generation_journal": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70/generations.jsonl",
+    "sha256": "0e62110c3a026169a5954825659e5a88a5cad891eb79e0d01e13bb00e573194c",
+    "questions": 40,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "verified_report": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70/verified.json",
+    "sha256": "80d93ccfe0869805451451b70280ffa8f0e2c90eee676467151a7750cb91fa8e"
+  },
+  "complete_marker": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_backprop_step520__id20/attempt_20261216T060855Z_c635cf70/complete.json",
+    "sha256": "ce185e801e54bbdd52eac9fd21dae2ff61f3c72b5141c7ccf0b6d85fc7985cac"
+  },
+  "scores": {
+    "base": 0,
+    "after": 0,
+    "n": 20,
+    "gained": 0,
+    "lost": 0,
+    "gained_indices_0based": [],
+    "lost_indices_0based": [],
+    "base_solid": 0,
+    "after_solid": 0,
+    "base_truncated": 1,
+    "after_truncated": 1,
+    "base_repetition": 0,
+    "after_repetition": 0,
+    "base_stop": 19,
+    "after_stop": 19,
+    "base_wall_s": 48.3,
+    "adapter_wall_s": 45.9
+  },
+  "paired_question_count": 20,
+  "judged_generation_count": 40
+}

@@ -1,0 +1,67 @@
+{
+  "schema": "extra-capability-task-evidence-v1",
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "task": {
+    "id": "SFT_MeZO_step1000__id20",
+    "arm": "SFT_MeZO_step1000",
+    "suite": "id20"
+  },
+  "attempt": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__id20/attempt_20261216T083752Z_fda3b29d",
+  "checkpoint": {
+    "path": "training/evidence/2026-12-11/mezo_exact_head32/adapter.step1000.npz",
+    "sha256": "1027f296e658aa01e77c7c66bbb2771bdb9425511ba09f368a5b52e677f9110c",
+    "rank": 4,
+    "alpha": 8.0,
+    "targets": "auto",
+    "training_curve": "i62-curve"
+  },
+  "input": {
+    "path": "training/evidence/2026-12-13-matrix-audit/eval_data/id20.jsonl",
+    "n": 20,
+    "max_new": 128,
+    "kind": "hit",
+    "target": null,
+    "sha256": "1228fd03d91b0359bff750f40485f8d1eb7018156c3d701788020ad40d4cede0"
+  },
+  "paired_output": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__id20/attempt_20261216T083752Z_fda3b29d/paired.json",
+    "sha256": "0d208eb07d7d3bd82da8247d038ecb42a96d54c4ac7bf9958522df06308f540e"
+  },
+  "generation_journal": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__id20/attempt_20261216T083752Z_fda3b29d/generations.jsonl",
+    "sha256": "e9a6ecbd05f5431d94c2aea1e80303680d1805003ac717e78a05654438f279ca",
+    "questions": 40,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "verified_report": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__id20/attempt_20261216T083752Z_fda3b29d/verified.json",
+    "sha256": "cdb10833a8bbaac105c1fbc1233855af3f2aa9394d2ce393e34b4f72a7114269"
+  },
+  "complete_marker": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__id20/attempt_20261216T083752Z_fda3b29d/complete.json",
+    "sha256": "ae0a51078dc004eddd713f8e3eec224d6b5483cb17769a9a863b225b6eac6391"
+  },
+  "scores": {
+    "base": 0,
+    "after": 0,
+    "n": 20,
+    "gained": 0,
+    "lost": 0,
+    "gained_indices_0based": [],
+    "lost_indices_0based": [],
+    "base_solid": 0,
+    "after_solid": 0,
+    "base_truncated": 1,
+    "after_truncated": 2,
+    "base_repetition": 0,
+    "after_repetition": 0,
+    "base_stop": 19,
+    "after_stop": 18,
+    "base_wall_s": 48.0,
+    "adapter_wall_s": 33.5
+  },
+  "paired_question_count": 20,
+  "judged_generation_count": 40
+}

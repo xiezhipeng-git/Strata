@@ -1,0 +1,8 @@
+{
+  "task": {
+    "id": "SFT_MeZO_linearized__sud6h_24",
+    "arm": "SFT_MeZO_linearized",
+    "suite": "sud6h_24"
+  },
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64"
+}

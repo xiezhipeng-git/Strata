@@ -1,0 +1,59 @@
+{
+  "schema": "mmlu-backprop-rl-equality-cpu-audit-v1",
+  "checked_at_utc": "2026-12-14T01:52:02.789129+00:00",
+  "method": "CPU hashes and saved manifests/logs/rollout lengths; static loss/clipping review; no model load, GPU execution or retraining",
+  "arms": {
+    "backprop_grpo": {
+      "adapter_sha256": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+      "adapter_bytes": 5527575,
+      "objective": "grpo",
+      "effective_norm": "token",
+      "updates": 128,
+      "min_grad_norm": 15.875
+    },
+    "backprop_gspo": {
+      "adapter_sha256": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+      "adapter_bytes": 5527575,
+      "objective": "gspo",
+      "effective_norm": "seq",
+      "updates": 128,
+      "min_grad_norm": 15.875
+    },
+    "backprop_luspo": {
+      "adapter_sha256": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+      "adapter_bytes": 5527575,
+      "objective": "luspo",
+      "effective_norm": "seq_count",
+      "updates": 128,
+      "min_grad_norm": 31.75
+    }
+  },
+  "completion_lengths": {
+    "2": 312
+  },
+  "checks": {
+    "same_checkpoint_bytes": true,
+    "distinct_objective_flags": true,
+    "grpo_gspo_all_128_logged_metrics_equal": true,
+    "luspo_all_128_logged_grad_norms_twice_grpo": true,
+    "all_steps_ratio_1_and_grad_norm_gt_1": true
+  },
+  "limitation": "Specific fixed 2-token, one-inner-epoch, always-clipped experiment; no general algorithm-equivalence claim. Saved scalar logs do not expose full per-step gradient tensors.",
+  "source_sha256": {
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_grpo/training/attempt001/adapter.pt": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_grpo/training/attempt001/manifest.json": "a36361feb33182bb09aee21b49ed698f5d480a7e223916355faa0da0145454e9",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_grpo/training/attempt001/stdout.log": "de2b57350e79aebe3c24e39596e9c2a4f1f6bc8911a8ee0a3803a87732233f35",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_grpo/training/attempt001/adapter.pt.meta.json": "2f639f96b37f08f44600204760274819417857dc1666b474b59da02c3c94e931",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_gspo/training/attempt001/adapter.pt": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_gspo/training/attempt001/manifest.json": "1afffe0c732698423b055882ae1c83e85847c89055cd698d4168374716cbe97d",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_gspo/training/attempt001/stdout.log": "0982afe9d6de7f74df9a17162259a7048ac0367c3ed7a0b624c6c13fe69fc501",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_gspo/training/attempt001/adapter.pt.meta.json": "0bbf09ac45915117e8682e4448d0536dcb888be7fe9336a383a32b133cefa343",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_luspo/training/attempt001/adapter.pt": "99e55285e056a70f97842750a1a0145fb9cd4186cda3614a4bede5631acfe292",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_luspo/training/attempt001/manifest.json": "46d08f25946b06538fe43679b7abf4f730f627d1d06226d4a87c47ad83b5b2d3",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_luspo/training/attempt001/stdout.log": "3004d977e9d1a971aac796d8776fccac97dac91bca5cd41fc282c36c5f1ba6d0",
+    "training/evidence/2026-12-14-mmlu-training/runs/backprop_luspo/training/attempt001/adapter.pt.meta.json": "d9e180aebf21a9c7a94f6ee54d467fa4065ade57900941644db8d94f4c6d96b1",
+    "training/evidence/2026-12-14-mmlu-training/data/rl_rollouts_mixed_k8.jsonl": "f97cf14bf6f680733332494164e0384949cbcb1349e9481f926bf1828cd43103",
+    "training/backward/grpo.py": "2d9d7cbe45479b03def0013459acf6ea0f4217baf1020b2b7bb2088e58ef5ca1",
+    "training/objectives.py": "03bb9f8bc916dfa6c7e0d84f715eae99c5bebef48a5f48fde16c96986757b8f0"
+  }
+}

@@ -1,0 +1,507 @@
+{
+  "schema": "matrix-capability-completion-v3",
+  "purpose": "Evaluation only: 26 missing canonical pairs + 4 capabilities and I62 train generation for separate r64 single-I62 BaseRSI.",
+  "model": "D:\\Users\\Admin\\.cache\\modelscope\\models\\Qwen\\Qwen3___5-0___8B",
+  "model_config_sha256": "b90b86f35c8e6925ef74ee04d0e758f0a845c83a42089ad82bbaa948de9b4204",
+  "matrix_provenance_sha256": "7547dc02bf5f37e95d50e90ab984032112150215a983305f5555e9c54d070e5e",
+  "checkpoints": {
+    "SFT_MeZO": {
+      "path": "training/evidence/2026-12-11/mezo_exact_head32/adapter.npz",
+      "sha256": "74d74935de3840c0c2b5d6177631a478d145152c134e861c5f7a1f93a1a0d0b0",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-13-i62-complete/verified.json",
+      "training_data": "evidence/2026-12-11/data/identity62_en.jsonl",
+      "matrix_lora_config": "r4 / α8; 24层目标; AB; logits head chunk32; identity run 3000步"
+    },
+    "SFT_backprop": {
+      "path": "training/evidence/2026-12-11/backprop_r4_alltoken/adapter.pt",
+      "sha256": "d294f63915ab573bcf91ff50c5c3e06dade9fe48510aec78606d3b32c75ee8d4",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-13-i62-complete/verified.json",
+      "training_data": "evidence/2026-12-11/data/identity62_en.jsonl",
+      "matrix_lora_config": "r4 / α8; 全答案token; 124步（I62两遍）"
+    },
+    "DPO_MeZO": {
+      "path": "training/evidence/2026-12-12-tuning/runs/mezo_dpo/adapter.npz",
+      "sha256": "5866613911d735fb2d2fd47dfc1433ceb11b55b2a60f9b3b7ebf807bfe599ac1",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-12-tuning/results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/dpo_content.jsonl",
+      "matrix_lora_config": "r4 / α8; 40步; chosen NLL=1; cosine LR"
+    },
+    "DPO_backprop": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_dpo/adapter.pt",
+      "sha256": "da9c5f6f29c33dcdfc623234ccaf8cae4d063d85590680983510b7c25b63f203",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/dpo_content.jsonl",
+      "matrix_lora_config": "r4 / α8; 80步; chosen NLL=1"
+    },
+    "GRPO_MeZO": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_grpo/adapter.npz",
+      "sha256": "56892fe322437405a31538897129d26f7923fbeab6537243fef3b5628bde0785",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "GRPO_backprop": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_grpo/adapter.pt",
+      "sha256": "5340d63184649b7faacb2eb484aa1fa6999c7afabe050092d1f900199a6092dc",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "GSPO_MeZO": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_gspo/adapter.npz",
+      "sha256": "2d578d185d3dc458a429a40b0aa06479912bce41e7426cdc5adf4d862fe8a7f5",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "GSPO_backprop": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_gspo/adapter.pt",
+      "sha256": "62d665e24c9474639a006b36cdf529481d5091f5512e8d1d17fd612409a845c0",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "LUSPO_MeZO": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_luspo/adapter.npz",
+      "sha256": "3200b3474d10b979152c4a7317a67c48b52019344e4b82c69ed35424152b229a",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "LUSPO_backprop": {
+      "path": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_luspo/adapter.pt",
+      "sha256": "e04dca0b5701d6078272ad6a04b9cc5099fcc588edb9d3849146485a9f382a06",
+      "rank": 4,
+      "alpha": 8,
+      "targets": "auto",
+      "matrix_evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "training_data": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+      "matrix_lora_config": "r4 / α8; group size 4; 80步"
+    },
+    "SFT_BaseRSI_I62_r64": {
+      "path": ".workbuddy/tmp/idrun/resource_measured/sft_basersi_I62_entry/adapter.npz",
+      "sha256": "ae435a24053dc65042215da5c8c71991b4e5911058e7eb4ea634a5259da1b8ef",
+      "rank": 64,
+      "alpha": 64,
+      "targets": "mlp.down_proj",
+      "training_data": "training/evidence/2026-12-11/data/identity62_en.jsonl",
+      "n_train": 62,
+      "n_null": 0,
+      "note": "Independent single-I62 checkpoint, NOT the historical r16 I62+null32 row. Future separate result row only.",
+      "metadata_sha256": "fddd1ea4cd6b860050c2570418954c92b5922fb73e54e35ad1f7a2156c8e07b8",
+      "resource_summary_sha256": "d42840cec51e1df9272c032d79a5b4ff9aa31f25368cf69efeded0a535bb52f6"
+    }
+  },
+  "inputs": {
+    "quick_arith_hold32": {
+      "path": "training/evidence/2026-12-11-algorithms/data_v3_complete4/hold.jsonl",
+      "n": 32,
+      "max_new": 128,
+      "kind": "hit",
+      "target": null,
+      "sha256": "16a9a88b01d0f32c73a1f42723dd99c5bc5e538fe6b5b6f63179f8afb839473f"
+    },
+    "id20": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/id20.jsonl",
+      "n": 20,
+      "max_new": 128,
+      "kind": "hit",
+      "target": null,
+      "sha256": "1228fd03d91b0359bff750f40485f8d1eb7018156c3d701788020ad40d4cede0"
+    },
+    "math_l45_24": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/math_l45_24.jsonl",
+      "n": 24,
+      "max_new": 1024,
+      "kind": "hit",
+      "target": null,
+      "sha256": "e1e84d19b9bd2186b8d93de21aeca25c7ecdeeca2fc0183995edeb0005262af5"
+    },
+    "sud6h_24": {
+      "path": "training/evidence/2026-12-13-matrix-audit/eval_data/sud6h_24.jsonl",
+      "n": 24,
+      "max_new": 4096,
+      "kind": "sudoku",
+      "target": null,
+      "sha256": "02da512805e1cc90f8db17097d849d9168236526f3a08487de709f123c2ba66d"
+    },
+    "i62": {
+      "path": "training/evidence/2026-12-11/data/identity62_en.jsonl",
+      "n": 62,
+      "max_new": 128,
+      "kind": "hit",
+      "target": "xiezhipeng-git",
+      "sha256": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7"
+    }
+  },
+  "tasks": [
+    {
+      "id": "SFT_MeZO__sud6h_24",
+      "arm": "SFT_MeZO",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_backprop__sud6h_24",
+      "arm": "SFT_backprop",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "DPO_MeZO__id20",
+      "arm": "DPO_MeZO",
+      "suite": "id20"
+    },
+    {
+      "id": "DPO_MeZO__math_l45_24",
+      "arm": "DPO_MeZO",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "DPO_MeZO__sud6h_24",
+      "arm": "DPO_MeZO",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "DPO_backprop__id20",
+      "arm": "DPO_backprop",
+      "suite": "id20"
+    },
+    {
+      "id": "DPO_backprop__math_l45_24",
+      "arm": "DPO_backprop",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "DPO_backprop__sud6h_24",
+      "arm": "DPO_backprop",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "GRPO_MeZO__id20",
+      "arm": "GRPO_MeZO",
+      "suite": "id20"
+    },
+    {
+      "id": "GRPO_MeZO__math_l45_24",
+      "arm": "GRPO_MeZO",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "GRPO_MeZO__sud6h_24",
+      "arm": "GRPO_MeZO",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "GRPO_backprop__id20",
+      "arm": "GRPO_backprop",
+      "suite": "id20"
+    },
+    {
+      "id": "GRPO_backprop__math_l45_24",
+      "arm": "GRPO_backprop",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "GRPO_backprop__sud6h_24",
+      "arm": "GRPO_backprop",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "GSPO_MeZO__id20",
+      "arm": "GSPO_MeZO",
+      "suite": "id20"
+    },
+    {
+      "id": "GSPO_MeZO__math_l45_24",
+      "arm": "GSPO_MeZO",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "GSPO_MeZO__sud6h_24",
+      "arm": "GSPO_MeZO",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "GSPO_backprop__id20",
+      "arm": "GSPO_backprop",
+      "suite": "id20"
+    },
+    {
+      "id": "GSPO_backprop__math_l45_24",
+      "arm": "GSPO_backprop",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "GSPO_backprop__sud6h_24",
+      "arm": "GSPO_backprop",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "LUSPO_MeZO__id20",
+      "arm": "LUSPO_MeZO",
+      "suite": "id20"
+    },
+    {
+      "id": "LUSPO_MeZO__math_l45_24",
+      "arm": "LUSPO_MeZO",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "LUSPO_MeZO__sud6h_24",
+      "arm": "LUSPO_MeZO",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "LUSPO_backprop__id20",
+      "arm": "LUSPO_backprop",
+      "suite": "id20"
+    },
+    {
+      "id": "LUSPO_backprop__math_l45_24",
+      "arm": "LUSPO_backprop",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "LUSPO_backprop__sud6h_24",
+      "arm": "LUSPO_backprop",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_BaseRSI_I62_r64__quick_arith_hold32",
+      "arm": "SFT_BaseRSI_I62_r64",
+      "suite": "quick_arith_hold32"
+    },
+    {
+      "id": "SFT_BaseRSI_I62_r64__id20",
+      "arm": "SFT_BaseRSI_I62_r64",
+      "suite": "id20"
+    },
+    {
+      "id": "SFT_BaseRSI_I62_r64__math_l45_24",
+      "arm": "SFT_BaseRSI_I62_r64",
+      "suite": "math_l45_24"
+    },
+    {
+      "id": "SFT_BaseRSI_I62_r64__sud6h_24",
+      "arm": "SFT_BaseRSI_I62_r64",
+      "suite": "sud6h_24"
+    },
+    {
+      "id": "SFT_BaseRSI_I62_r64__i62",
+      "arm": "SFT_BaseRSI_I62_r64",
+      "suite": "i62"
+    }
+  ],
+  "previously_measured_not_repeated": {
+    "SFT_MeZO": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 2,
+        "n": 32,
+        "gained": 2,
+        "lost": 5,
+        "role": "E",
+        "note": "Same batch base / same checkpoint; think_off greedy max_new=128; strict marked integer."
+      },
+      "id20": {
+        "base": 0,
+        "after": 20,
+        "n": 20,
+        "gained": 20,
+        "lost": 0,
+        "role": "E"
+      },
+      "math_l45_24": {
+        "base": 1,
+        "after": 4,
+        "n": 24,
+        "gained": 3,
+        "lost": 0,
+        "role": "E",
+        "note": "MATH60 L4-L5 subset; derived from saved per-question level field"
+      }
+    },
+    "SFT_backprop": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 0,
+        "n": 32,
+        "gained": 0,
+        "lost": 5,
+        "role": "E",
+        "note": "Same batch base / same checkpoint; think_off greedy max_new=128; strict marked integer."
+      },
+      "id20": {
+        "base": 0,
+        "after": 20,
+        "n": 20,
+        "gained": 20,
+        "lost": 0,
+        "role": "E"
+      },
+      "math_l45_24": {
+        "base": 1,
+        "after": 3,
+        "n": 24,
+        "gained": 2,
+        "lost": 0,
+        "role": "E",
+        "note": "MATH60 L4-L5 subset; derived from saved per-question level field"
+      }
+    },
+    "DPO_MeZO": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      }
+    },
+    "DPO_backprop": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 19,
+        "n": 32,
+        "gained": 14,
+        "lost": 0,
+        "role": "E"
+      }
+    },
+    "GRPO_MeZO": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 5,
+        "n": 32,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      }
+    },
+    "GRPO_backprop": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 8,
+        "n": 32,
+        "gained": 6,
+        "lost": 3,
+        "role": "E"
+      }
+    },
+    "GSPO_MeZO": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      }
+    },
+    "GSPO_backprop": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 0,
+        "n": 32,
+        "gained": 0,
+        "lost": 5,
+        "role": "E"
+      }
+    },
+    "LUSPO_MeZO": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      }
+    },
+    "LUSPO_backprop": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 3,
+        "n": 32,
+        "gained": 2,
+        "lost": 4,
+        "role": "E"
+      }
+    }
+  },
+  "protocol": {
+    "backend": "torch",
+    "model_backend": "hf",
+    "dtype": "bfloat16",
+    "device": "cuda",
+    "channels": [
+      "think_off"
+    ],
+    "decode": "greedy T=0, torch generate (HF)",
+    "batch": 1,
+    "max_context": 8192,
+    "fresh_base_per_task": true
+  },
+  "generation_counts": {
+    "tasks": 31,
+    "fixed_capability_pairs": 30,
+    "train_generation_pairs": 1,
+    "adapter_question_outputs": 754,
+    "paired_base_question_outputs": 754,
+    "total_question_outputs": 1508,
+    "canonical_adapter_outputs": 592,
+    "extra_basersi_adapter_outputs": 162,
+    "note": "Counts only; no runtime estimate. Each task generates a NEW same-process base + adapter on one suite."
+  },
+  "source_sha256": {
+    "training/eval_unified.py": "25343e9e9ad9163c005a9bc84ceee623d6355861ba9f55f5e450146ad2d66b5e",
+    "training/evidence/eval_retained.py": "921cba1233f85ea9c226ebb5c236fc97a6621502258a735ae2b0069fa388c0d4",
+    "training/common/evalgen.py": "1015e97f0c8f59680d01b0e589ef2a5c69a3bfa3b0eb9614883406541a244f42",
+    "training/bench/torcheng.py": "7d851e3d9521b362ec0f7eac56288ad50a0ab3640b324f433d1768fbdfc49544",
+    "training/bench/math_extract.py": "bafc2f9419858c178d1d757cb47e48eebdb47f5168d87dee25b102f1a789ad1d",
+    "training/bind.py": "193d00f8fe6683de3d683e61bd2929c7f71d5e9bfe8753ef11ec3fd821fc7a8f",
+    "training/lora.py": "74a5ca03bf7593db27a7805243874d61a3979fcb4809bbe170e9a40b635185be",
+    "training/mezo/torch_mezo.py": "6166909422601ffc2b40055a04df76ada97efb316b427375f660581494b544e6",
+    "training/evidence/2026-12-13-matrix-audit/verify_capabilities.py": "cb48d913024883eb64385903443bc067eb18d66e3ac58396c6b7a019ede76445",
+    "training/evidence/2026-12-14-matrix-completion/complete_capabilities.py": "df659d4f5a9c642d7b4e15601c773947f01ca851503225da1b122a26c884463b"
+  },
+  "prior_evidence_sha256": {
+    "training/evidence/2026-12-13-i62-complete/manifest.json": "dad7e0406b2c4305d824e43819a35d3499f31be1c881924b48174a211c056423",
+    "training/evidence/2026-12-11-algorithms/v3_final_report.json": "3edb7aba2ee7939d90a99017080c0f9c3029c5bacd7b7f32165bef8a8b5d6155",
+    "training/evidence/2026-12-12-tuning/verified.json": "5b12e73a149431eee0063177975e822fe708f0d2b613806f9e0c5762451f03df"
+  },
+  "limits": [
+    "Existing developed sets; not blind.",
+    "Floor scores cannot establish harmlessness.",
+    "I62 target-string hit is not full-answer factual correctness.",
+    "Old r16 mixed-source BaseRSI results must not be relabeled with the r64 checkpoint.",
+    "No matrix, README, old evidence, checkpoint or training data is written."
+  ]
+}

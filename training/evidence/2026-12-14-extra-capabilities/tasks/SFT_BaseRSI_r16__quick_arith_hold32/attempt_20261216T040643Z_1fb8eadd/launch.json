@@ -1,0 +1,8 @@
+{
+  "task": {
+    "id": "SFT_BaseRSI_r16__quick_arith_hold32",
+    "arm": "SFT_BaseRSI_r16",
+    "suite": "quick_arith_hold32"
+  },
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64"
+}

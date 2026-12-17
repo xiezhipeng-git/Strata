@@ -1,0 +1,2360 @@
+{
+  "schema": "training-result-matrix-v1",
+  "model_stage": "Qwen3.5-0.8B / HF / BF16 / seed0",
+  "protocol": "每行只对应一个实际训练配置/checkpoint和一个当前训练集。快速算术hold32是低成本留出检查；身份ID20、MATH60 L4-L5和6x6高难数独为独立能力集。未测不借用其他训练数据/checkpoint成绩。旧算术seen/dev/keep结果保留于training_results_arithmetic_history.json。GPU显存与RAM列记录训练进程归属的最大采样值；监控目标约1秒轮询，但CSV实际采样间隔不等（各run约1.3–2.3秒），不以整卡/整机占用替代；CPU未测则不猜。固定的15个算法×训练方式组合行保留，新增实测checkpoint逐行追加，不新增列或dataset key。",
+  "dataset_keys": [
+    {
+      "key": "quick_arith_hold32",
+      "label": "快速算术 hold32（32题）",
+      "total": 32
+    },
+    {
+      "key": "id20",
+      "label": "身份 ID20（20问）",
+      "total": 20
+    },
+    {
+      "key": "math_l45_24",
+      "label": "MATH60 L4–L5高难子集（24题）",
+      "total": 24
+    },
+    {
+      "key": "sud6h_24",
+      "label": "6×6高难数独 sud6h_24（24题）",
+      "total": 24
+    }
+  ],
+  "baseline": {
+    "name": "Base",
+    "algorithm": "—",
+    "method": "—",
+    "training_data": null,
+    "scores": {
+      "quick_arith_hold32": {
+        "base": 5,
+        "after": 5,
+        "n": 32,
+        "role": "E"
+      },
+      "id20": {
+        "base": 0,
+        "after": 0,
+        "n": 20,
+        "role": "E"
+      },
+      "math_l45_24": {
+        "base": 1,
+        "after": 1,
+        "n": 24,
+        "role": "E"
+      },
+      "sud6h_24": {
+        "base": 0,
+        "after": 0,
+        "n": 24,
+        "role": "E"
+      }
+    },
+    "training_effect": "—",
+    "time": null,
+    "resources": {
+      "gpu_dedicated_gib": null,
+      "gpu_shared_gib": null,
+      "ram_working_set_gib": null,
+      "cpu_cores": null,
+      "cpu_utilization_percent": null,
+      "sampling": "未测"
+    },
+    "status": "未训练基线；ID20 0/20、MATH L4-L5 1/24；6×6数独0/24且24题均截断，地板基线不能证明无害。",
+    "model": "Qwen3.5-0.8B / HF / BF16",
+    "lora_config": "—",
+    "context_length": "—"
+  },
+  "rows": [
+    {
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "training_data": {
+        "name": "I62身份监督答案集",
+        "count": "62 identity questions",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "固定prompt/answer监督；训练从归档JSONL读取，未在线动态重采样；全I62自由生成未全量评测。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 2,
+          "n": 32,
+          "gained": 2,
+          "lost": 5,
+          "role": "E",
+          "note": "Same batch base / same checkpoint; think_off greedy max_new=128; strict marked integer."
+        },
+        "id20": {
+          "base": 0,
+          "after": 20,
+          "n": 20,
+          "gained": 20,
+          "lost": 0,
+          "role": "E"
+        },
+        "math_l45_24": {
+          "base": 1,
+          "after": 4,
+          "n": 24,
+          "gained": 3,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5 subset; derived from saved per-question level field"
+        },
+        "sud6h_24": {
+          "base": 0,
+          "after": 0,
+          "n": 24,
+          "gained": 0,
+          "lost": 0,
+          "role": "E",
+          "evidence": "evidence/2026-12-14-matrix-completion/preview_20261213T210559Z_44cd9769/SFT_MeZO.json",
+          "checkpoint_sha256": "74d74935de3840c0c2b5d6177631a478d145152c134e861c5f7a1f93a1a0d0b0",
+          "note": "Same-process fresh base + exact frozen checkpoint; strict full-text/token journal re-audit; developed set, not blind.",
+          "base_solid": 0,
+          "after_solid": 0,
+          "base_truncated": 24,
+          "after_truncated": 24,
+          "base_repetition": 15,
+          "after_repetition": 19
+        }
+      },
+      "time": {
+        "wall_s": 1349.8,
+        "inference_s": 192.0,
+        "ratio": 7.03,
+        "note": "完整训练进程墙钟 / 同批base对相同62个I62 prompt的单遍生成；HF BF16 batch1 think_off greedy max_new=128。hold32仅作评估。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 3.3654212951660156,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.077,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 932,
+        "total_samples": 938,
+        "source": "training/evidence/2026-12-11/mezo_exact_head32/resource_samples.csv"
+      },
+      "status": "hold32 2/32；ID20 20/20；MATH L4-L5 4/24；6x6高难数独 0/24；四固定能力key均已评测。严格配对补测；非盲测；低分/地板不能证明无害。",
+      "evidence": "evidence/2026-12-14-matrix-completion/preview_20261213T210559Z_44cd9769/SFT_MeZO.json",
+      "display_status": "I62完整自由生成目标串命中：61/62；旧作者词项辅助标记62/62（I62答案本身要求提及base作者）；完整答案逐字匹配60/62（辅助指标）。 hold32 2/32；ID20 20/20；MATH L4-L5 4/24；6x6高难数独 0/24；四固定能力key均已评测。严格配对补测；非盲测；低分/地板不能证明无害。",
+      "training_effect": "I62完整自由生成目标串命中：61/62；旧作者词项辅助标记62/62（I62答案本身要求提及base作者）；完整答案逐字匹配60/62（辅助指标）。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "base": 0,
+          "after": 20,
+          "n": 20,
+          "gained": 20,
+          "lost": 0,
+          "role": "E"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "base": 1,
+          "after": 4,
+          "n": 24,
+          "gained": 3,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5题级子集"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 24层目标; AB; logits head chunk32; identity run 3000步",
+      "context_length": "4096 (max-context default; identity run)",
+      "resource_average": {
+        "samples": 938,
+        "gpu_dedicated_gib": 3.333,
+        "gpu_shared_gib": 0.083,
+        "ram_working_set_gib": 2.021,
+        "system_used_gib": 26.448,
+        "source": "evidence/2026-12-11/mezo_exact_head32/resource_samples.csv"
+      },
+      "prior_evidence": "evidence/2026-12-13-i62-complete/verified.json",
+      "checkpoint_sha256": "74d74935de3840c0c2b5d6177631a478d145152c134e861c5f7a1f93a1a0d0b0"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "反传",
+      "training_data": {
+        "name": "I62身份监督答案集",
+        "count": "62 identity questions; rank4; 124 updates",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "固定prompt/answer监督；训练从归档JSONL读取，未在线动态重采样；全I62自由生成未全量评测。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 0,
+          "n": 32,
+          "gained": 0,
+          "lost": 5,
+          "role": "E",
+          "note": "Same batch base / same checkpoint; think_off greedy max_new=128; strict marked integer."
+        },
+        "id20": {
+          "base": 0,
+          "after": 20,
+          "n": 20,
+          "gained": 20,
+          "lost": 0,
+          "role": "E"
+        },
+        "math_l45_24": {
+          "base": 1,
+          "after": 3,
+          "n": 24,
+          "gained": 2,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5 subset; derived from saved per-question level field"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 33.1,
+        "inference_s": 192.0,
+        "ratio": 0.17,
+        "note": "完整训练进程墙钟 / 同批base对相同62个I62 prompt的单遍生成；HF BF16 batch1 think_off greedy max_new=128。hold32仅作评估。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.57244873046875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.301,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed usage among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 17,
+        "total_samples": 23,
+        "source": "evidence/2026-12-11/backprop_r4_alltoken/resource_samples.csv"
+      },
+      "status": "ID20 20/20；高难数学L4-L5 3/24；高难数独/AIME/AIMO未测。",
+      "evidence": "evidence/2026-12-13-i62-complete/verified.json",
+      "display_status": "I62 target-string 62/62；完整答案逐字匹配62/62；旧作者词项辅助标记62/62（I62答案本身要求提及base作者）；正常stop 62/62，截断0/62，复读0/62。hold32 0/32（+0/−5）；非训练任务有明显退步，非盲测。",
+      "training_effect": "I62完整自由生成目标串命中：62/62；旧作者词项辅助标记62/62（I62答案本身要求提及base作者）；完整答案逐字匹配62/62（辅助指标）。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "base": 0,
+          "after": 20,
+          "n": 20,
+          "gained": 20,
+          "lost": 0,
+          "role": "E"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "base": 1,
+          "after": 3,
+          "n": 24,
+          "gained": 2,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5题级子集"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 全答案token; 124步（I62两遍）",
+      "context_length": "512 (seqlen; identity run)",
+      "resource_average": {
+        "samples": 23,
+        "gpu_dedicated_gib": 1.645,
+        "gpu_shared_gib": 0.055,
+        "ram_working_set_gib": 1.703,
+        "system_used_gib": 27.093,
+        "source": "evidence/2026-12-11/backprop_r4_alltoken/resource_samples.csv"
+      }
+    },
+    {
+      "algorithm": "SFT",
+      "method": "BaseRSI",
+      "training_data": {
+        "name": "I62身份 prompts + null32约束",
+        "count": "62 prompts + 32 context/null examples",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "历史混合训练：I62 teacher问法 + [null32上下文/零目标约束](evidence/2026-12-11/data/null32.jsonl)（16道4×4数独 + 16道聊天/代码题）；实际清洁run命令见[evidence manifest](evidence/2026-12-11/basersi_guard_r16_clean/manifest.json)。跨两个数据来源，不符合单数据集隔离，不能作为I62单任务对照。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "status": "未测（该行训练I62身份集，未评算术留出）"
+        },
+        "id20": {
+          "base": 0,
+          "after": 17,
+          "n": 20,
+          "gained": 17,
+          "lost": 0,
+          "role": "E"
+        },
+        "math_l45_24": {
+          "base": 1,
+          "after": 2,
+          "n": 24,
+          "gained": 1,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5 subset; derived from saved per-question level field"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 470.4,
+        "inference_s": null,
+        "ratio": null,
+        "note": "该BaseRSI训练包含I62 prompt与null32约束；完整混合训练任务的base配对推理用时未测，旧ID20分母不用于此比值。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 3.4142494201660156,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.268,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 314,
+        "total_samples": 321,
+        "source": "training/evidence/2026-12-11/basersi_guard_r16_clean/resource_samples.csv"
+      },
+      "status": "ID20 17/20；MATH60 L4-L5 2/24；S4旧易级读数不在高难数独列。",
+      "evidence": "evidence/2026-12-11/paired_basersi.json",
+      "display_status": "I62全量生成未测；8问目标词抽检8/8。 高难数独未测。",
+      "training_effect": "I62训练集：全量自由生成未测；目标词抽检8问8/8。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "base": 0,
+          "after": 17,
+          "n": 20,
+          "gained": 17,
+          "lost": 0,
+          "role": "E"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "base": 1,
+          "after": 2,
+          "n": 24,
+          "gained": 1,
+          "lost": 0,
+          "role": "E",
+          "note": "MATH60 L4-L5题级子集"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r16 / α16; FP32 ridge; 2轮; down_proj",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "DPO",
+      "method": "MeZO",
+      "training_data": {
+        "name": "DPO chosen/rejected偏好对",
+        "count": "当前26对",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/dpo_content.jsonl",
+        "origin": "chosen来自策略采样后经verifier确认正确且EOS完整的回答；rejected来自同题模型生成的错误/低奖励回答。26对已冻结在JSONL，训练run静态读取、不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 6,
+          "n": 32,
+          "gained": 1,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 48.1,
+        "inference_s": 57.6,
+        "ratio": 0.84,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-12-practical\\verified.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.48846435546875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.071,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 27,
+        "total_samples": 33,
+        "source": "training/evidence/2026-12-12-tuning/runs/mezo_dpo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-12-tuning/results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 11/26（base 10/26，+2/−1）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 40步; chosen NLL=1; cosine LR",
+      "context_length": "768 (max-context)",
+      "resource_average": {
+        "samples": 33,
+        "gpu_dedicated_gib": 1.918,
+        "gpu_shared_gib": 0.066,
+        "ram_working_set_gib": 1.727,
+        "system_used_gib": 29.319,
+        "source": "evidence/2026-12-12-tuning/runs/mezo_dpo/resource_samples.csv"
+      }
+    },
+    {
+      "algorithm": "DPO",
+      "method": "反传",
+      "training_data": {
+        "name": "DPO chosen/rejected偏好对",
+        "count": "当前26对",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/dpo_content.jsonl",
+        "origin": "chosen来自策略采样后经verifier确认正确且EOS完整的回答；rejected来自同题模型生成的错误/低奖励回答。26对已冻结在JSONL，训练run静态读取、不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 19,
+          "n": 32,
+          "gained": 14,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 40.1,
+        "inference_s": 57.7,
+        "ratio": 0.69,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 3.5353469848632812,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.232,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 21,
+        "total_samples": 27,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_dpo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 22/26（base 10/26，+13/−1）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 80步; chosen NLL=1",
+      "resource_average": {
+        "samples": 27,
+        "gpu_dedicated_gib": 2.411,
+        "gpu_shared_gib": 0.062,
+        "ram_working_set_gib": 1.749,
+        "system_used_gib": 30.071,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/backward_dpo/resource_samples.csv"
+      },
+      "context_length": "768 (seqlen)"
+    },
+    {
+      "algorithm": "DPO",
+      "method": "BaseRSI",
+      "training_data": null,
+      "scores": {
+        "quick_arith_hold32": {
+          "status": "不适用"
+        },
+        "id20": {
+          "status": "不适用"
+        },
+        "math_l45_24": {
+          "status": "不适用"
+        },
+        "sud6h_24": {
+          "status": "不适用"
+        }
+      },
+      "time": null,
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "sampling": "未测"
+      },
+      "status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "evidence": "basersi/__init__.py",
+      "display_status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。 四固定能力列不适用，不是实测成绩或未完成的同算法实验。",
+      "training_effect": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "不直接适用"
+        },
+        "id_use12": {
+          "status": "不直接适用"
+        },
+        "math60_l45_24": {
+          "status": "不直接适用"
+        },
+        "math_aime12": {
+          "status": "不直接适用"
+        },
+        "aimo3": {
+          "status": "不直接适用"
+        },
+        "sud6h_24": {
+          "status": "不直接适用"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "不适用",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "GRPO",
+      "method": "MeZO",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 5,
+          "n": 32,
+          "gained": 0,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 115.5,
+        "inference_s": 57.7,
+        "ratio": 2.0,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.48846435546875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.101,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 72,
+        "total_samples": 78,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_grpo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 11/26（base 10/26，+2/−1）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 78,
+        "gpu_dedicated_gib": 2.256,
+        "gpu_shared_gib": 0.076,
+        "ram_working_set_gib": 1.923,
+        "system_used_gib": 29.986,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_grpo/resource_samples.csv"
+      },
+      "context_length": "768 (max-context)"
+    },
+    {
+      "algorithm": "GRPO",
+      "method": "反传",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 8,
+          "n": 32,
+          "gained": 6,
+          "lost": 3,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 60.5,
+        "inference_s": 57.7,
+        "ratio": 1.05,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.9923744201660156,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.25,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 39,
+        "total_samples": 41,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_grpo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 10/26（base 10/26，+6/−6）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 41,
+        "gpu_dedicated_gib": 2.375,
+        "gpu_shared_gib": 0.067,
+        "ram_working_set_gib": 1.899,
+        "system_used_gib": 30.176,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/backward_grpo/resource_samples.csv"
+      },
+      "context_length": "768 (max-seq)"
+    },
+    {
+      "algorithm": "GRPO",
+      "method": "BaseRSI",
+      "training_data": null,
+      "scores": {
+        "quick_arith_hold32": {
+          "status": "不适用"
+        },
+        "id20": {
+          "status": "不适用"
+        },
+        "math_l45_24": {
+          "status": "不适用"
+        },
+        "sud6h_24": {
+          "status": "不适用"
+        }
+      },
+      "time": null,
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "sampling": "未测"
+      },
+      "status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "evidence": "basersi/__init__.py",
+      "display_status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。 四固定能力列不适用，不是实测成绩或未完成的同算法实验。",
+      "training_effect": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "不直接适用"
+        },
+        "id_use12": {
+          "status": "不直接适用"
+        },
+        "math60_l45_24": {
+          "status": "不直接适用"
+        },
+        "math_aime12": {
+          "status": "不直接适用"
+        },
+        "aimo3": {
+          "status": "不直接适用"
+        },
+        "sud6h_24": {
+          "status": "不直接适用"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "不适用",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "GSPO",
+      "method": "MeZO",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 6,
+          "n": 32,
+          "gained": 1,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 114.4,
+        "inference_s": 57.7,
+        "ratio": 1.98,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.48846435546875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.09,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 71,
+        "total_samples": 77,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_gspo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 11/26（base 10/26，+2/−1）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 77,
+        "gpu_dedicated_gib": 2.253,
+        "gpu_shared_gib": 0.076,
+        "ram_working_set_gib": 1.924,
+        "system_used_gib": 30.113,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_gspo/resource_samples.csv"
+      },
+      "context_length": "768 (max-context)"
+    },
+    {
+      "algorithm": "GSPO",
+      "method": "反传",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 0,
+          "n": 32,
+          "gained": 0,
+          "lost": 5,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 60.6,
+        "inference_s": 57.7,
+        "ratio": 1.05,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.9923744201660156,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.248,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 39,
+        "total_samples": 41,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_gspo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 0/26（base 10/26，+0/−10）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 41,
+        "gpu_dedicated_gib": 2.375,
+        "gpu_shared_gib": 0.067,
+        "ram_working_set_gib": 1.897,
+        "system_used_gib": 30.148,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/backward_gspo/resource_samples.csv"
+      },
+      "context_length": "768 (max-seq)"
+    },
+    {
+      "algorithm": "GSPO",
+      "method": "BaseRSI",
+      "training_data": null,
+      "scores": {
+        "quick_arith_hold32": {
+          "status": "不适用"
+        },
+        "id20": {
+          "status": "不适用"
+        },
+        "math_l45_24": {
+          "status": "不适用"
+        },
+        "sud6h_24": {
+          "status": "不适用"
+        }
+      },
+      "time": null,
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "sampling": "未测"
+      },
+      "status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "evidence": "basersi/__init__.py",
+      "display_status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。 四固定能力列不适用，不是实测成绩或未完成的同算法实验。",
+      "training_effect": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "不直接适用"
+        },
+        "id_use12": {
+          "status": "不直接适用"
+        },
+        "math60_l45_24": {
+          "status": "不直接适用"
+        },
+        "math_aime12": {
+          "status": "不直接适用"
+        },
+        "aimo3": {
+          "status": "不直接适用"
+        },
+        "sud6h_24": {
+          "status": "不直接适用"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "不适用",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "LUSPO",
+      "method": "MeZO",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 6,
+          "n": 32,
+          "gained": 1,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 117.7,
+        "inference_s": 57.7,
+        "ratio": 2.04,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.48846435546875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.092,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 73,
+        "total_samples": 79,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_luspo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 10/26（base 10/26，+2/−2）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 79,
+        "gpu_dedicated_gib": 2.259,
+        "gpu_shared_gib": 0.076,
+        "ram_working_set_gib": 1.927,
+        "system_used_gib": 30.096,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/mezo_luspo/resource_samples.csv"
+      },
+      "context_length": "768 (max-context)"
+    },
+    {
+      "algorithm": "LUSPO",
+      "method": "反传",
+      "training_data": {
+        "name": "策略自生成rollout回放",
+        "count": "26组 × 4条 = 104条EOS完整轨迹",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/rollouts_mixed.jsonl",
+        "origin": "策略对26个问题采样形成26组×4条=104条EOS完整轨迹，verifier给出奖励；训练静态回放归档rollouts_mixed.jsonl，不在线动态重采样。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 3,
+          "n": 32,
+          "gained": 2,
+          "lost": 4,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 60.7,
+        "inference_s": 57.7,
+        "ratio": 1.05,
+        "note": "完整训练进程墙钟 / 同批配对base对同一seen26训练任务单遍生成；think_off、贪心、128新token。base时间见training\\evidence\\2026-12-11-algorithms\\paired_algorithms_v3_complete4.json。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.9923744201660156,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.249,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "maximum process-attributed use among CSV samples with matched training-process GPU PID; monitor requested ~1s polling but actual intervals varied (~1.3–2.3s across runs); not whole-device/system peak or minimum hardware guarantee",
+        "matched_samples": 39,
+        "total_samples": 41,
+        "source": "training/evidence/2026-12-11-algorithms/runs_v3_complete4/backward_luspo/resource_samples.csv"
+      },
+      "status": "列出的标准推理数据集未测；当前留存训练记录来自简单算术任务。",
+      "evidence": "evidence/2026-12-11-algorithms/v3_results_table.md",
+      "display_status": "仅快速算术结果可用；身份、高阶数学、高难数独评测未测。",
+      "training_effect": "算术训练集 seen26: 2/26（base 10/26，+0/−8）",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "未测"
+        },
+        "id_use12": {
+          "status": "未测"
+        },
+        "math60_l45_24": {
+          "status": "未测"
+        },
+        "math_aime12": {
+          "status": "未测"
+        },
+        "aimo3": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; group size 4; 80步",
+      "resource_average": {
+        "samples": 41,
+        "gpu_dedicated_gib": 2.375,
+        "gpu_shared_gib": 0.067,
+        "ram_working_set_gib": 1.896,
+        "system_used_gib": 30.148,
+        "source": "evidence/2026-12-11-algorithms/runs_v3_complete4/backward_luspo/resource_samples.csv"
+      },
+      "context_length": "768 (max-seq)"
+    },
+    {
+      "algorithm": "LUSPO",
+      "method": "BaseRSI",
+      "training_data": null,
+      "scores": {
+        "quick_arith_hold32": {
+          "status": "不适用"
+        },
+        "id20": {
+          "status": "不适用"
+        },
+        "math_l45_24": {
+          "status": "不适用"
+        },
+        "sud6h_24": {
+          "status": "不适用"
+        }
+      },
+      "time": null,
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "sampling": "未测"
+      },
+      "status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "evidence": "basersi/__init__.py",
+      "display_status": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。 四固定能力列不适用，不是实测成绩或未完成的同算法实验。",
+      "training_effect": "不适用：当前BaseRSI回归器不支持DPO/RL目标；没有完成对应训练实验。",
+      "historical_scores_arithmetic": {
+        "id20": {
+          "status": "不直接适用"
+        },
+        "id_use12": {
+          "status": "不直接适用"
+        },
+        "math60_l45_24": {
+          "status": "不直接适用"
+        },
+        "math_aime12": {
+          "status": "不直接适用"
+        },
+        "aimo3": {
+          "status": "不直接适用"
+        },
+        "sud6h_24": {
+          "status": "不直接适用"
+        }
+      },
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "不适用",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "反传",
+      "training_data": {
+        "name": "26题大数乘积/和差SFT监督",
+        "count": "26固定prompt/answer；K4 EOS完整筛选",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/sft_content.jsonl",
+        "origin": "chosen为先前策略对候选题采样后经verifier确认正确、EOS完整的回答；训练前冻结，未动态重采样。SFT无rejected字段；本run未使用RL轨迹更新。SHA256见evidence/2026-12-12-practical/verified.json。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 18,
+          "n": 32,
+          "gained": 14,
+          "lost": 1,
+          "role": "E"
+        },
+        "id20": {
+          "base": 0,
+          "after": 0,
+          "n": 20,
+          "gained": 0,
+          "lost": 0,
+          "role": "E"
+        },
+        "math_l45_24": {
+          "base": 1,
+          "after": 3,
+          "n": 24,
+          "gained": 3,
+          "lost": 1,
+          "role": "E"
+        },
+        "sud6h_24": {
+          "base": 0,
+          "after": 0,
+          "n": 24,
+          "gained": 0,
+          "lost": 0,
+          "role": "E"
+        }
+      },
+      "time": {
+        "wall_s": 96.9,
+        "inference_s": 60.6,
+        "ratio": 1.6,
+        "note": "完整520步训练进程墙钟 / 同任务26题base单遍生成；step104 checkpoint在本run内保存并按规则选中。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.97479248046875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.303,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "训练进程CSV归属峰值；监控目标约1秒轮询，实际样本间隔不等（本run约1.5秒）；WDDM进程计数，非整卡/整机占用",
+        "matched_samples": 58,
+        "total_samples": 64,
+        "source": "evidence/2026-12-12-practical/runs/backward_sft_long520/resource_samples.csv"
+      },
+      "status": "step104选中checkpoint；训练题25/26（+15/−0），dev10/16、keep12/12；hold32总分高于base但逐题丢1题。",
+      "evidence": "evidence/2026-12-13-matrix-audit/capabilities_verified.json",
+      "display_status": "step104冻结选中；能力列为完整文本配对复判。逐题全文见capabilities_verified.json；id20/sud6h_24基线在地板且数独base全截断，不据此做无害性结论。",
+      "training_effect": "所训练seen26：25/26（base 10/26，+15/−0）；非训练dev16 10/16（+4/−0）、keep12 12/12（+0/−0）、未选22 8/22（+7/−0；经采样筛选，不是盲测）。",
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 全目标LoRA投影; step104 checkpoint（520步完整run）; lr5e-5",
+      "context_length": "768 (seqlen)"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "反传",
+      "training_data": {
+        "name": "26题大数乘积/和差SFT监督",
+        "count": "26固定prompt/answer；K4 EOS完整筛选",
+        "path": "evidence/2026-12-11-algorithms/data_v3_complete4/sft_content.jsonl",
+        "origin": "chosen为先前策略对候选题采样后经verifier确认正确、EOS完整的回答；训练前冻结，未动态重采样。SFT无rejected字段；本run未使用RL轨迹更新。SHA256见evidence/2026-12-12-practical/verified.json。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 15,
+          "n": 32,
+          "gained": 12,
+          "lost": 2,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 96.9,
+        "inference_s": 60.6,
+        "ratio": 1.6,
+        "note": "同一完整520步训练进程及其checkpoint；step520为选点后的满分诊断，非冻结选择点。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 2.97479248046875,
+        "gpu_shared_gib": 0.083984375,
+        "ram_working_set_gib": 2.303,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "训练进程CSV归属峰值；监控目标约1秒轮询，实际样本间隔不等（本run约1.5秒）；WDDM进程计数，非整卡/整机占用",
+        "matched_samples": 58,
+        "total_samples": 64,
+        "source": "evidence/2026-12-12-practical/runs/backward_sft_long520/resource_samples.csv"
+      },
+      "status": "step520选点后诊断checkpoint；训练题26/26（+16/−0），hold32虽高于base但逐题丢2题。",
+      "evidence": "evidence/2026-12-12-practical/step520_verified.json",
+      "display_status": "step520满分诊断（非选中点）；hold32 15/32（+12/−2）；ID20、MATH60 L4–L5和6×6数独未测。训练集满分不能替代无遗忘验收。",
+      "training_effect": "所训练seen26：26/26（base 10/26，+16/−0）；非训练dev16 10/16（+6/−2）、keep12 12/12（+0/−0）、未选22 10/22（+9/−0；经采样筛选，不是盲测）。",
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 全目标LoRA投影; step520诊断checkpoint; lr5e-5",
+      "context_length": "768 (seqlen)"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "training_data": {
+        "name": "I62身份监督答案集",
+        "count": "62固定prompt/answer；原run3000步，step1000保存点",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "固定归档监督；训练静态读取、不动态重采样。已有父run中途checkpoint，hash见evidence/2026-12-13-i62-curve/manifest.json。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 9,
+          "n": 32,
+          "gained": 4,
+          "lost": 0,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": null,
+        "inference_s": 192.0,
+        "ratio": null,
+        "note": "step1000 checkpoint独立停止墙钟未测；父run metrics累计更新390.953s，不含启动/收尾。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "sampling": "checkpoint级资源未独立采集"
+      },
+      "status": "I62目标串3/62（base3/62）；hold32 9/32（+4/−0）；停止点成本未测。",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "display_status": "已有step1000 checkpoint诊断；I62仍未生成学会，hold32严格+4/−0；不能把父run总成本冒称提前停止时间。",
+      "training_effect": "I62完整自由生成目标串3/62（base3/62）；hold32严格9/32（base5/32，+4/−0）。",
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step1000父run中途checkpoint",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "training_data": {
+        "name": "I62身份监督答案集",
+        "count": "62固定prompt/answer；原run3000步，step2000保存点",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "固定归档监督；训练静态读取、不动态重采样。已有父run中途checkpoint，hash见evidence/2026-12-13-i62-curve/manifest.json。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 2,
+          "n": 32,
+          "gained": 2,
+          "lost": 5,
+          "role": "E"
+        },
+        "id20": {
+          "status": "未测"
+        },
+        "math_l45_24": {
+          "status": "未测"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": null,
+        "inference_s": 192.0,
+        "ratio": null,
+        "note": "step2000 checkpoint独立停止墙钟未测；父run metrics累计更新780.799s，不含启动/收尾。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": null,
+        "gpu_shared_gib": null,
+        "ram_working_set_gib": null,
+        "sampling": "checkpoint级资源未独立采集"
+      },
+      "status": "I62目标串2/62（base3/62，−1）；hold32 2/32（+2/−5）；明显遗忘。",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "display_status": "已有step2000 checkpoint诊断；I62较base少1题，hold32逐题丢5题；不能视为有效无害方案。",
+      "training_effect": "I62完整自由生成目标串2/62（base3/62，+0/−1）；hold32严格2/32（base5/32，+2/−5）。",
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step2000父run中途checkpoint",
+      "context_length": "4096 (max-context)"
+    },
+    {
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "training_data": {
+        "name": "I62身份监督答案集",
+        "count": "62固定prompt/answer；单数据集静态训练；3000步",
+        "path": "evidence/2026-12-11/data/identity62_en.jsonl",
+        "origin": "固定归档prompt/answer监督，不动态重采样。linearized行方向扰动checkpoint；训练manifest见evidence/2026-12-11/mezo_linearized_head32/meta.json。"
+      },
+      "scores": {
+        "quick_arith_hold32": {
+          "base": 5,
+          "after": 5,
+          "n": 32,
+          "gained": 2,
+          "lost": 2,
+          "role": "E"
+        },
+        "id20": {
+          "base": 0,
+          "after": 20,
+          "n": 20,
+          "gained": 20,
+          "lost": 0,
+          "role": "E"
+        },
+        "math_l45_24": {
+          "base": 1,
+          "after": 1,
+          "n": 24,
+          "gained": 0,
+          "lost": 0,
+          "role": "E"
+        },
+        "sud6h_24": {
+          "status": "未测"
+        }
+      },
+      "time": {
+        "wall_s": 1305.5,
+        "inference_s": 191.6,
+        "ratio": 6.81,
+        "note": "完整3000步训练run监控墙钟 / 配对base对同62个I62 prompt的单遍生成；base 191.6s及来源哈希见[核验报告](evidence/2026-12-13-matrix-audit/linearized_checkpoint_verified.json)；HF BF16 batch1 think_off greedy max_new=128，评测max_context=6144。"
+      },
+      "resources": {
+        "gpu_dedicated_gib": 3.365,
+        "gpu_shared_gib": 0.084,
+        "ram_working_set_gib": 2.08,
+        "cpu_cores": null,
+        "cpu_utilization_percent": null,
+        "measurement": "训练进程自身resource_summary/CSV峰值；轮询目标1s，879个样本的实际间隔min/median/mean/max=1.40/1.50/1.485/2.30s；不是整卡/整机峰值",
+        "source": "evidence/2026-12-11/mezo_linearized_head32/resource_samples.csv"
+      },
+      "status": "严格复判：ID20 20/20（base 0/20）；hold32 5/32（base 5/32，新增2/丢失2）；MATH60 L4–L5 1/24（base 1/24）；6×6高难数独与训练集I62全量自由生成未测。",
+      "evidence": "evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json",
+      "display_status": "新增同批base/adapter hold32生成并按严格marker判分：5/32对5/32，新增2/丢失2；分数持平不代表逐题无变化。ID20 20/20但base为0/20地板；MATH L4–L5为1/24对1/24。ID20/MATH逐题证据见[checkpoint核验](evidence/2026-12-13-matrix-audit/linearized_checkpoint_verified.json)。",
+      "training_effect": "训练数据为I62固定prompt/answer；本次未对训练集I62做完整自由生成，拟合效果不以loss替代。",
+      "model": "Qwen3.5-0.8B / HF / BF16",
+      "lora_config": "r4 / α8; 24层全投影; linearized row perturbation; 3000步; lr0.01 const; dirs2; batch21",
+      "context_length": "训练未记录；评测6144"
+    }
+  ],
+  "historical_dataset_keys": [
+    {
+      "key": "seen26",
+      "label": "[seen26算术训练集（大数乘法/两乘积和差）](evidence/2026-12-11-algorithms/data_v3_complete4/seen.jsonl)",
+      "total": 26
+    },
+    {
+      "key": "dev16",
+      "label": "[dev16算术开发集](evidence/2026-12-11-algorithms/data_v3_complete4/dev.jsonl)",
+      "total": 16
+    },
+    {
+      "key": "hold32",
+      "label": "[算术 hold32](evidence/2026-12-11-algorithms/data_v3_complete4/hold.jsonl)",
+      "total": 32
+    },
+    {
+      "key": "keep12",
+      "label": "[keep_disjoint12简单能力保持集](evidence/2026-12-11-algorithms/data_v3_complete4/keep_disjoint.jsonl)",
+      "total": 12
+    },
+    {
+      "key": "unselected22",
+      "label": "[unselected22未选候选（采样观察）](evidence/2026-12-11-algorithms/data_v3_complete4/unselected.jsonl)",
+      "total": 22
+    },
+    {
+      "key": "id20",
+      "label": "身份 ID20",
+      "total": 20
+    },
+    {
+      "key": "math60",
+      "label": "数学MATH60（L1–L5各12题）",
+      "total": 60
+    },
+    {
+      "key": "s4",
+      "label": "S4易级4×4数独（32题）",
+      "total": 32
+    }
+  ],
+  "quick_eval_timing": {
+    "arithmetic_train26": {
+      "wall_s": 57.7,
+      "rows": 26,
+      "max_new": 128,
+      "source": "evidence/2026-12-11-algorithms/paired_algorithms_v3_complete4.json",
+      "record": "results.base.v3_seen.think_off"
+    },
+    "arithmetic_hold32": {
+      "wall_s": 106.2,
+      "rows": 32,
+      "max_new": 128,
+      "source": "evidence/2026-12-11-algorithms/paired_algorithms_v3_complete4.json",
+      "record": "results.base.v3_hold.think_off"
+    },
+    "math60": {
+      "wall_s": 1667.7,
+      "rows": 60,
+      "max_new": 1024,
+      "source": "evidence/2026-12-11/paired_r4.json",
+      "record": "results.base.math60.think_off"
+    },
+    "note": "既有base生成记录，题数与生成预算不同；只说明各协议实际评测开销，不是等工作量加速比。"
+  },
+  "historical_arithmetic_scores": {
+    "Base": {
+      "seen26": {
+        "base": 10,
+        "after": 10,
+        "n": 26,
+        "role": "E"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 6,
+        "n": 16,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 5,
+        "n": 32,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 1,
+        "n": 22,
+        "role": "E"
+      },
+      "id20": {
+        "base": 0,
+        "after": 0,
+        "n": 20,
+        "role": "E"
+      },
+      "math60": {
+        "base": 22,
+        "after": 22,
+        "n": 60,
+        "role": "E"
+      },
+      "s4": {
+        "base": 9,
+        "after": 9,
+        "n": 32,
+        "role": "E"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "SFT×MeZO": {
+      "seen26": {
+        "base": 10,
+        "after": 16,
+        "n": 26,
+        "gained": 7,
+        "lost": 1,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 6,
+        "n": 16,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 12,
+        "n": 32,
+        "gained": 7,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 2,
+        "n": 22,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "SFT×反传": {
+      "seen26": {
+        "base": 10,
+        "after": 26,
+        "n": 26,
+        "gained": 16,
+        "lost": 0,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 10,
+        "n": 16,
+        "gained": 4,
+        "lost": 0,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 18,
+        "n": 32,
+        "gained": 13,
+        "lost": 0,
+        "role": "E",
+        "vs_parent_gained": 2,
+        "vs_parent_lost": 2
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 8,
+        "n": 22,
+        "gained": 7,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "SFT×BaseRSI": {
+      "seen26": {
+        "status": "不同任务"
+      },
+      "dev16": {
+        "status": "不同任务"
+      },
+      "hold32": {
+        "status": "不同任务"
+      },
+      "keep12": {
+        "status": "不同任务"
+      },
+      "unselected22": {
+        "status": "不同任务"
+      },
+      "id20": {
+        "base": 0,
+        "after": 17,
+        "n": 20,
+        "gained": 17,
+        "lost": 0,
+        "role": "E"
+      },
+      "math60": {
+        "base": 22,
+        "after": 25,
+        "n": 60,
+        "gained": 7,
+        "lost": 4,
+        "role": "E"
+      },
+      "s4": {
+        "base": 9,
+        "after": 2,
+        "n": 32,
+        "gained": 1,
+        "lost": 8,
+        "role": "E"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "DPO×MeZO": {
+      "seen26": {
+        "base": 10,
+        "after": 11,
+        "n": 26,
+        "gained": 2,
+        "lost": 1,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 5,
+        "n": 16,
+        "gained": 0,
+        "lost": 1,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 1,
+        "n": 22,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "DPO×反传": {
+      "seen26": {
+        "base": 10,
+        "after": 22,
+        "n": 26,
+        "gained": 13,
+        "lost": 1,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 7,
+        "n": 16,
+        "gained": 2,
+        "lost": 1,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 19,
+        "n": 32,
+        "gained": 14,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 11,
+        "n": 12,
+        "gained": 0,
+        "lost": 1,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 7,
+        "n": 22,
+        "gained": 6,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "DPO×BaseRSI": {
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GRPO×MeZO": {
+      "seen26": {
+        "base": 10,
+        "after": 11,
+        "n": 26,
+        "gained": 2,
+        "lost": 1,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 6,
+        "n": 16,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 5,
+        "n": 32,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 1,
+        "n": 22,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GRPO×反传": {
+      "seen26": {
+        "base": 10,
+        "after": 10,
+        "n": 26,
+        "gained": 6,
+        "lost": 6,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 3,
+        "n": 16,
+        "gained": 2,
+        "lost": 5,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 8,
+        "n": 32,
+        "gained": 6,
+        "lost": 3,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 10,
+        "n": 12,
+        "gained": 0,
+        "lost": 2,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 6,
+        "n": 22,
+        "gained": 6,
+        "lost": 1,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GRPO×BaseRSI": {
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GSPO×MeZO": {
+      "seen26": {
+        "base": 10,
+        "after": 11,
+        "n": 26,
+        "gained": 2,
+        "lost": 1,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 6,
+        "n": 16,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 1,
+        "n": 22,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GSPO×反传": {
+      "seen26": {
+        "base": 10,
+        "after": 0,
+        "n": 26,
+        "gained": 0,
+        "lost": 10,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 0,
+        "n": 16,
+        "gained": 0,
+        "lost": 6,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 0,
+        "n": 32,
+        "gained": 0,
+        "lost": 5,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 3,
+        "n": 12,
+        "gained": 0,
+        "lost": 9,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 0,
+        "n": 22,
+        "gained": 0,
+        "lost": 1,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "GSPO×BaseRSI": {
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "LUSPO×MeZO": {
+      "seen26": {
+        "base": 10,
+        "after": 10,
+        "n": 26,
+        "gained": 2,
+        "lost": 2,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 6,
+        "n": 16,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 6,
+        "n": 32,
+        "gained": 1,
+        "lost": 0,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 12,
+        "n": 12,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 1,
+        "n": 22,
+        "gained": 0,
+        "lost": 0,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "LUSPO×反传": {
+      "seen26": {
+        "base": 10,
+        "after": 2,
+        "n": 26,
+        "gained": 0,
+        "lost": 8,
+        "role": "T"
+      },
+      "dev16": {
+        "base": 6,
+        "after": 1,
+        "n": 16,
+        "gained": 1,
+        "lost": 6,
+        "role": "E"
+      },
+      "hold32": {
+        "base": 5,
+        "after": 3,
+        "n": 32,
+        "gained": 2,
+        "lost": 4,
+        "role": "E"
+      },
+      "keep12": {
+        "base": 12,
+        "after": 7,
+        "n": 12,
+        "gained": 0,
+        "lost": 5,
+        "role": "E"
+      },
+      "unselected22": {
+        "base": 1,
+        "after": 3,
+        "n": 22,
+        "gained": 3,
+        "lost": 1,
+        "role": "E"
+      },
+      "id20": {
+        "status": "未测"
+      },
+      "math60": {
+        "status": "未测"
+      },
+      "s4": {
+        "status": "未测"
+      },
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    },
+    "LUSPO×BaseRSI": {
+      "math_l45": {
+        "status": "未测"
+      },
+      "aimo": {
+        "status": "未测"
+      },
+      "sudoku_hard9": {
+        "status": "未测"
+      }
+    }
+  },
+  "historical_note": "Removed arithmetic train/dev/keep/unselected keys and AIME/AIMO candidates from visible matrix, not from training_results_arithmetic_history.json; each current row now shows only results from the actual matching checkpoint.",
+  "historical_arithmetic_scores_note": "All old seen/dev/hold/keep/unselected scores remain under historical_scores_arithmetic per row and in training_results_arithmetic_history.json. The visible quick arithmetic key is only hold32. SFT identity rows show hold32 as unmeasured because that checkpoint was not evaluated on that split."
+}

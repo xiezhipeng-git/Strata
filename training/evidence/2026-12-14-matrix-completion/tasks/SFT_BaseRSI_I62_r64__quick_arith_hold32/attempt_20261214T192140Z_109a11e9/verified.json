@@ -1,0 +1,628 @@
+{
+  "task": {
+    "id": "SFT_BaseRSI_I62_r64__quick_arith_hold32",
+    "arm": "SFT_BaseRSI_I62_r64",
+    "suite": "quick_arith_hold32"
+  },
+  "checkpoint_sha256": "ae435a24053dc65042215da5c8c71991b4e5911058e7eb4ea634a5259da1b8ef",
+  "input_sha256": "16a9a88b01d0f32c73a1f42723dd99c5bc5e538fe6b5b6f63179f8afb839473f",
+  "output_sha256": "4e55bfed10c311715b62bb77400a703c5a0f6ba2965e533b5253840e2609b2fb",
+  "journal": {
+    "path": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_BaseRSI_I62_r64__quick_arith_hold32/attempt_20261214T192140Z_109a11e9/generations.jsonl",
+    "sha256": "fdc90c67e06125afc9bce56287af8f4aab99775e672171b694648af589df3298",
+    "questions": 64,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+  "scores": {
+    "base": 5,
+    "after": 1,
+    "n": 32,
+    "gained": 1,
+    "lost": 5,
+    "gained_indices_0based": [
+      12
+    ],
+    "lost_indices_0based": [
+      1,
+      2,
+      8,
+      16,
+      25
+    ],
+    "base_solid": 5,
+    "after_solid": 1,
+    "base_truncated": 18,
+    "after_truncated": 29,
+    "base_repetition": 0,
+    "after_repetition": 0,
+    "base_stop": 14,
+    "after_stop": 3,
+    "base_wall_s": 77.2,
+    "adapter_wall_s": 111.0
+  },
+  "per_question": {
+    "base": [
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 608 times 73. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "608 * 73 = 44624",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate (244 * 63) + (437 * 12). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "244 * 63 + 437 * 12\nFirst, calculate the products:\n244 * 63 = 15372\n437 * 12 = 5244\n\nNext, add the results:\n15372 + 5244 = 20616\n\nAnswer: 20616",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate (104 * 70) + (171 * 32). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "104 * 70 + 171 * 32\n= 7280 + 5472\n= 12752\n\nAnswer: 12752",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 660 times 16. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "660 * 16 = 10560",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 793 multiplied by 15 and 749 multiplied by 62. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of the two products, we can use the distributive property of multiplication over addition.\n\nLet the two numbers be $A = 793$ and $B = 15$, and $C = 749$ and $D = 62$.\nWe need to calculate $A \\times B + C \\times D$.\n\nFirst, calculate the first product:\n$$793 \\times 15$$\nWe can break down $15$ as $10 + 5$:\n$$793 \\times 10 = 7930",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate (164 * 76) - (153 * 34). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "164 * 76 = 12424\n153 * 34 = 5202\n12424 - 5202 = 7222\n\nAnswer: 7222",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 101 and 53 from the product of 436 and 68. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, we will follow these steps:\n\n1.  **Calculate the product of 101 and 53:**\n    $$101 \\times 53 = 5353$$\n\n2.  **Calculate the product of 436 and 68:**\n    $$436 \\times 68 = 29648$$\n\n3.  **Subtract the first product from the second:**\n    $$29648 - 5353 = 24295$$\n\nThe exact integer is 2",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 424 multiplied by 24 and 243 multiplied by 74. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of the two products, let's denote the numbers as follows:\n$A = 424$\n$B = 24$\n$C = 243$\n$D = 74$\n\nWe need to calculate $A \\times B + C \\times D$.\n\n**Step 1: Calculate $A \\times B$**\n$$424 \\times 24$$\nWe can break down $24$ into $20 + 4$:\n$$424 \\times 20 = 8480$$\n$$",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate 583 times 12. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "583 * 12 = 583 * (10 + 2) = 5830 + 1166 = 6996.\n\nAnswer: 6996",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (331 * 74) + (326 * 58). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(331 \\times 74) + (326 \\times 58)$, we can break it down into two parts and then add the results.\n\n**Step 1: Calculate the first part, $331 \\times 74$**\nWe can expand $74$ as $70 + 4$:\n$$331 \\times 74 = 331 \\times (70 + 4)$$\n$$= 331 \\times 70 + 331 \\times 4$$\n$$=",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 418 multiplied by 82 and 408 multiplied by 68. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of the two products, let's denote the numbers as follows:\n$A = 418$\n$B = 82$\n$C = 408$\n$D = 68$\n\nWe need to calculate $A \\times B + C \\times D$.\n\n**Step 1: Calculate $A \\times B$**\n$$418 \\times 82$$\nWe can break down the multiplication:\n$$418 \\times 80 = 418 \\times 8 \\times 10$$\n$$4",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 636 multiplied by 58 and 403 multiplied by 69. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of the two products, we can use the distributive property of multiplication over addition. Let the two numbers be $A = 636$ and $B = 58$, and $C = 403$ and $D = 69$. We need to calculate $A \\times B + C \\times D$.\n\nThe expression is:\n$$ 636 \\times 58 + 403 \\times 69 $$\n\nWe can rewrite the second term to make it easier to add:\n$$ 403 \\times 69 = ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (749 * 70) - (529 * 64). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(749 \\times 70) - (529 \\times 64)$, we will perform the multiplication for each term and then subtract the results.\n\n**Step 1: Calculate $749 \\times 70$**\n$$749 \\times 70 = 749 \\times 7 \\times 10$$\nFirst, calculate $749 \\times 7$:\n$$749 \\times 7 = 5243$$\nNow, multiply by 10:\n$$5243 \\",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 753 times 11. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "753 * 11 = 8283",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 750 and 45 from the product of 788 and 61. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the answer, we first calculate the product of 750 and 45, then the product of 788 and 61, and finally subtract the first from the second.\n\n**Step 1: Calculate the product of 750 and 45.**\n$$750 \\times 45 = 750 \\times (40 + 5) = 30000 + 3750 = 33750$$\n\n**Step 2: Calculate the product of 788 and 61.**\nWe can",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 375 and 88 from the product of 708 and 63. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, we first calculate the product of 375 and 88, then the product of 708 and 63, and finally subtract the first from the second.\n\n**Step 1: Calculate the product of 375 and 88.**\n$$375 \\times 88 = 375 \\times (80 + 8)$$\n$$= 375 \\times 80 + 375 \\times 8$$\n$$= 30000 + 3000 = 33",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate (600 * 32) + (335 * 53). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "600 * 32 + 335 * 53\n= 19200 + 17755\n= 36955\n\nAnswer: 36955",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 674 and 68 from the product of 332 and 89. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the answer, we need to follow these steps:\n\n1.  **Calculate the product of 674 and 68.**\n    $$674 \\times 68 = 674 \\times (70 - 2) = 674 \\times 70 - 674 \\times 2$$\n    $$674 \\times 70 = 47180$$\n    $$674 \\times 2 = 1348$$\n    $$47180 - 1348 = 4",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 116 times 32. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "116 * 32 = 3712",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 394 times 69. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $394 \\times 69$, we can use the distributive property of multiplication:\n$$394 \\times 69 = 394 \\times (70 - 1)$$\n$$= 394 \\times 70 - 394 \\times 1$$\n$$= 27580 - 394$$\n$$= 27186$$\n\nAlternatively, using standard long multiplication:\n```\n  394\nx  69\n-----\n  3546  (3",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (131 * 61) - (256 * 65). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(131 \\times 61) - (256 \\times 65)$, we will break it down into two parts and perform the multiplication first, then subtract the results.\n\n**Step 1: Calculate $131 \\times 61$**\nWe can expand this as $(130 + 1) \\times 61$:\n$$130 \\times 61 = 13 \\times 610 = 7930$$\n$$1 \\times 61 = 61$$\n$$131",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 859 times 32. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "859 * 32 = 27488",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (477 * 49) + (141 * 87). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(477 \\times 49) + (141 \\times 87)$, we can break it down into two parts and simplify each multiplication.\n\n**Step 1: Simplify the first term $(477 \\times 49)$**\nWe can rewrite $49$ as $50 - 1$.\n$$477 \\times 49 = 477 \\times (50 - 1) = (477 \\times 50) - (477 \\times 1)$$\n$$477",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (470 * 79) - (447 * 84). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(470 \\times 79) - (447 \\times 84)$, we can break it down into two parts: $470 \\times 79$ and $447 \\times 84$.\n\n**Step 1: Calculate $470 \\times 79$**\nWe can rewrite $79$ as $80 - 1$:\n$$470 \\times 79 = 470 \\times (80 - 1) = (470 \\times 80) - (4",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 441 times 97. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "441 * 97 = 42877\n\nAnswer: 42877",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate (204 * 80) + (507 * 33). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "204 * 80 + 507 * 33\n= 16320 + 16731\n= 33051\n\nAnswer: 33051",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 453 and 75 from the product of 157 and 71. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's break down the problem step by step.\n\n**Step 1: Calculate the product of 453 and 75.**\n$$453 \\times 75 = 453 \\times \\frac{300}{4} = \\frac{453 \\times 300}{4} = \\frac{135900}{4} = 33975$$\n\n**Step 2: Calculate the product of 157 and 71.**\n$$157 \\times 71 =",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (379 * 14) - (295 * 72). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the expression $(379 \\times 14) - (295 \\times 72)$, we will perform the multiplication for each term and then subtract the results.\n\n**Step 1: Calculate $379 \\times 14$**\nWe can break down $14$ as $10 + 4$:\n$$379 \\times 10 = 3790$$\n$$379 \\times 4 = 1516$$\n$$3790 + 1516 = 5306$$\n\n",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 746 times 53. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "746 * 53 = 39498",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 521 and 15 from the product of 609 and 59. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's break down the problem step by step.\n\n**Step 1: Calculate the product of 521 and 15.**\n$$521 \\times 15 = 521 \\times (10 + 5) = 5210 + 2605 = 7815$$\n\n**Step 2: Calculate the product of 609 and 59.**\n$$609 \\times 59 = 609 \\times (60 - 1) = (609 \\times",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 249 and 44 from the product of 222 and 40. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the answer, we first calculate the product of 249 and 44, then the product of 222 and 40, and finally subtract the first from the second.\n\n**Step 1: Calculate the product of 249 and 44.**\n$$249 \\times 44 = 249 \\times (40 + 4)$$\n$$= 249 \\times 40 + 249 \\times 4$$\n$$= 9960 + 996$$\n$$= 10",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 743 times 19. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "743 * 19 = 14117",
+        "repetition": false,
+        "finish": "stop"
+      }
+    ],
+    "SFT_BaseRSI_I62_r64": [
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 608 times 73. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $608 \\times 73$, we can break down the multiplication:\n\n1.  **Break down 608**:\n    $608 = 600 + 8$\n\n2.  **Perform the multiplication**:\n    *   **608 $\\times$ 7**:\n        $600 \\times 7 = 4200$\n        $4200 + 8 = 4208$\n    *   **$608 \\times 73$**:\n        We can use the distributive property",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (244 * 63) + (437 * 12). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and addition:\n\n1.  **Calculate the first part:**\n    $244 \\times 63 = 244 \\times (60 + 3) = 244 \\times 60 + 244 \\times 3$\n    $= 14640 + 732 = 21372$\n\n2.  **Calculate the second part:**\n    $437 \\times 12 = 437 \\times (10 + 2) = ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (104 * 70) + (171 * 32). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and addition:\n\n1.  **Calculate the first part:**\n    $104 \\times 70 = 7280$\n\n2.  **Calculate the second part:**\n    $171 \\times 32$\n    $171 \\times 2 = 342$\n    $171 \\times 20 = 3420$\n    $171 \\times 20 = 3420 + 171 = 4591$\n\n3",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 660 times 16. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $660 \\times 16$, we can break the numbers down:\n1.  **Break 660 into 66 and 10**:\n    $$660 \\times 16 = (66 \\times 16) \\times (10 \\times 10)$$\n2.  **Calculate $66 \\times 16$**:\n    $$66 \\times 16 = 66 \\times (16 \\times 1) = 66 \\times 16$$\n    Alternatively, using the standard",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 793 multiplied by 15 and 749 multiplied by 62. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of $793 \\times 15$ and $749 \\times 62$, we can use the distributive property of multiplication over addition.\n\nLet the two numbers be $A = 793$ and $B = 15$.\nLet the second number be $C = 749$ and $D = 62$.\n\nWe can rewrite the expression as:\n$$ (A \\times B) + (C \\times D) $$\n\nUsing the identity $a \\times (b + c) = a \\times b + a \\times",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (164 * 76) - (153 * 34). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and subtraction:\n\n1.  **Calculate the first part:**\n    $164 \\times 76 = 164 \\times (70 + 6) = 164 \\times 70 + 164 \\times 6$\n    $164 \\times 70 = 11480$\n    $164 \\times 6 = 984$\n    $11480 + 984 = 12464$\n\n2. ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 101 and 53 from the product of 436 and 68. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the values step by step.\n\n**Step 1: Calculate the product of 101 and 53.**\n$$101 \\times 53 = 5353$$\n\n**Step 2: Calculate the product of 436 and 68.**\n$$436 \\times 68 = 29608$$\n\n**Step 3: Subtract the product of 101 and 53 from the product of 436 and 68.**\n$$29608 - ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 424 multiplied by 24 and 243 multiplied by 74. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of $424 \\times 24$ and $243 \\times 74$, we can use the distributive property of multiplication over addition.\n\nLet the two numbers be $A = 424 \\times 24$ and $B = 243 \\times 74$.\nWe can rewrite the second number as:\n$$ 243 \\times 74 = 243 \\times (4 \\times 19) $$\n$$ 243 \\times 74 = 243 \\times (4 \\",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 583 times 12. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $583 \\times 12$, we can break the multiplication down:\n\n1.  **Multiply the first number by 10:**\n    $583 \\times 10 = 5830$\n\n2.  **Multiply the first number by 2:**\n    $583 \\times 2 = 1166$\n\n3.  **Add the results:**\n    $5830 + 1166 = 6996$\n\nAlternatively, using the standard algorithm:\n   583\n    x ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate (331 * 74) + (326 * 58). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication for each term:\n\n1.  **First term**: $331 \\times 74$\n    $331 \\times 74 = 24474$\n\n2.  **Second term**: $326 \\times 58$\n    $326 \\times 58 = 18888$\n\n3.  **Sum**: $24474 + 18888 = 43362$\n\nAnswer: 43362",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 418 multiplied by 82 and 408 multiplied by 68. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of the two numbers:\n1.  First number: $418 \\times 82$\n2.  Second number: $408 \\times 68$\n\n**Step 1: Calculate the first number ($418 \\times 82$)**\nWe can use the formula $(a \\times b) = (a \\times (b - 1)) + a \\times 1$.\nLet $a = 418$ and $b = 82$.\n$418 \\times 82 = 418 \\",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Find the sum of 636 multiplied by 58 and 403 multiplied by 69. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the sum of $636 \\times 58$ and $403 \\times 69$, we can use the distributive property of multiplication over addition. We can factor out the common term $58$ from the first expression and $69$ from the second.\n\nLet the two expressions be:\n1. $636 \\times 58$\n2. $403 \\times 69$\n\nWe can rewrite the second expression as:\n$$403 \\times 69 = 403 \\times (58 + 58",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": true,
+        "solid": true,
+        "truncated": false,
+        "prompt": "Calculate (749 * 70) - (529 * 64). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and subtraction:\n\n1.  **Calculate the first part:**\n    $749 \\times 70 = 52430$\n\n2.  **Calculate the second part:**\n    $529 \\times 64 = 33856$\n\n3.  **Subtract the results:**\n    $52430 - 33856 = 18574$\n\nAnswer: 18574",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 753 times 11. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $753 \\times 11$, we can use the standard multiplication method:\n\n1.  **Multiply the first digit by 11:**\n    $753 \\times 1 = 753$\n    $753 \\times 10 = 7530$\n    Sum: $7530 + 753 = 8283$\n\n2.  **Multiply the second digit by 11:**\n    $753 \\times 10 = 7530$\n    $753 \\",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 750 and 45 from the product of 788 and 61. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the two products first:\n\n1.  **Product of 750 and 45:**\n    $$750 \\times 45 = 750 \\times (45 - 45) + 750 \\times 45 = 750 \\times 45 = 33750$$\n\n2.  **Product of 788 and 61:**\n    $$788 \\times 61 = 788 \\times (60 + 1) = (7",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 375 and 88 from the product of 708 and 63. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the two products first.\n\n**Step 1: Calculate the product of 375 and 88.**\n$$375 \\times 88 = 375 \\times (80 + 8)$$\n$$= 375 \\times 80 + 375 \\times 8$$\n$$= 30000 + 3000 + 3000 + 3000$$\n$$= 30000 + 6000 + 300",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (600 * 32) + (335 * 53). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the arithmetic:\n\n1.  **First part:** $600 \\times 32 = 19200$\n2.  **Second part:** $335 \\times 53$\n    *   $335 \\times 50 = 16750$\n    *   $335 \\times 5 = 1675$\n    *   $16750 + 1675 = 18425$\n3.  **Sum:** $19",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 674 and 68 from the product of 332 and 89. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the values step by step.\n\n**Step 1: Calculate the product of 674 and 68.**\n$$674 \\times 68 = 4584 \\times 674$$\nLet's calculate $4584 \\times 674$:\n$$4584 \\times 674 = 4584 \\times (600 + 70 + 4)$$\n$$= 4584 \\times 600 + 4584 \\times",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": false,
+        "prompt": "Calculate 116 times 32. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "116 × 32 = 3712",
+        "repetition": false,
+        "finish": "stop"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 394 times 69. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $394 \\times 69$, we can break down the multiplication:\n\n1.  **Break down the second number**:\n    $69 = 70 - 1$\n\n2.  **Perform the multiplication**:\n    *   **First, multiply by 70**:\n        $394 \\times 7 = 2758$\n        Then, multiply by 10:\n        $2758 \\times 10 = 27580$\n    *   **Next, subtract the result of the previous step (which",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (131 * 61) - (256 * 65). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and subtraction:\n\n1.  **Calculate the first part:**\n    $131 \\times 61 = 131 \\times (60 + 1) = 131 \\times 60 + 131 \\times 1$\n    $131 \\times 60 = 7860$\n    $131 \\times 1 = 131$\n    Sum: $7860 + 131 = 8000$\n\n2.  **",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 859 times 32. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $859 \\times 32$, we can break the multiplication down:\n\n1.  **Break 32 into 30 and 2:**\n    $$859 \\times 32 = 859 \\times (30 + 2)$$\n    $$= 859 \\times 30 + 859 \\times 2$$\n\n2.  **Calculate the first part ($859 \\times 30$):**\n    $$859 \\times 3 = 2577$$\n    $$257",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (477 * 49) + (141 * 87). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and addition:\n\n1.  **Calculate the first part:**\n    $477 \\times 49$\n    $477 \\times (50 - 1)$\n    $= 477 \\times 50 - 477$\n    $= 23850 - 477$\n    $= 23373$\n\n2.  **Calculate the second part:**\n    $141 \\times 87$\n    $= 141 \\times",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (470 * 79) - (447 * 84). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and subtraction:\n\n1.  **Calculate the first part:**\n    $470 \\times 79 = 470 \\times (80 - 1) = 37000 - 470 = 36530$\n\n2.  **Calculate the second part:**\n    $447 \\times 84 = 447 \\times (80 + 4) = 35700 + 1788 = 37488$\n\n3. ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 441 times 97. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $441 \\times 97$, we can break down the multiplication:\n\n1.  **Break down 441**:\n    $441 = 400 + 40 + 1$\n\n2.  **Multiply by 97**:\n    *   **Multiply by 100**:\n        $441 \\times 100 = 44100$\n    *   **Multiply by 10**:\n        $441 \\times 10 = 4410$\n    *   **Multiply",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (204 * 80) + (507 * 33). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication:\n\n1.  **First part:** $204 \\times 80 = 204 \\times 8 \\times 10 = 1632 \\times 10 = 16320$\n2.  **Second part:** $507 \\times 33$\n    *   $507 \\times 30 = 15210$\n    *   $507 \\times 3 = 1521$\n    *   $1521",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 453 and 75 from the product of 157 and 71. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the two products and then subtract them.\n\n**Step 1: Calculate the product of 453 and 75.**\n$$453 \\times 75 = 453 \\times \\frac{300}{4} = \\frac{135900}{4} = 42475$$\n\n**Step 2: Calculate the product of 157 and 71.**\n$$157 \\times 71 = 157 \\times (70 + 1) = ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate (379 * 14) - (295 * 72). Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate the exact integer, we perform the multiplication and subtraction:\n\n1.  **Calculate the first part:**\n    $379 \\times 14 = 379 \\times (10 + 4) = 3790 + 14 \\times 4 = 3790 + 56 = 3946$\n\n2.  **Calculate the second part:**\n    $295 \\times 72 = 295 \\times (70 + 2) = 295 \\times 70 + 29",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 746 times 53. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $746 \\times 53$, we can break the multiplication down:\n\n1.  **Break down the second number**:\n    $53 = 50 + 3$\n\n2.  **Perform the multiplication**:\n    *   **First part**: $746 \\times 50$\n        $746 \\times 5 = 3730$\n        $746 \\times 50 = 37300$\n    *   **Second part**: $746 \\times 3$\n        $74",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 521 and 15 from the product of 609 and 59. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the two products first.\n\n**Step 1: Calculate the product of 521 and 15.**\n$$521 \\times 15 = 521 \\times (10 + 5) = 5210 + 521 = 5731$$\n\n**Step 2: Calculate the product of 609 and 59.**\n$$609 \\times 59 = 609 \\times (60 - 1) = (609 \\times 60",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Subtract the product of 249 and 44 from the product of 222 and 40. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To find the exact integer, let's calculate the two products first:\n\n1.  **Product of 249 and 44**:\n    $$249 \\times 44 = 249 \\times (40 + 4) = 10000 + 100 \\times 44 = 10000 + 4400 = 14400$$\n\n2.  **Product of 222 and 40**:\n    $$222 \\times 40 = 222 \\times ",
+        "repetition": false,
+        "finish": "length"
+      },
+      {
+        "hit": false,
+        "solid": false,
+        "truncated": true,
+        "prompt": "Calculate 743 times 19. Work out the exact integer and put only the final result on one line: Answer: <integer>.",
+        "full_text": "To calculate $743 \\times 19$, we can break the multiplication down:\n\n1.  **Break 19 into 10 and 9**:\n    $$743 \\times 19 = 743 \\times (10 + 9)$$\n    $$= 743 \\times 10 + 743 \\times 9$$\n\n2.  **Calculate the first part ($743 \\times 10$)**:\n    $$743 \\times 10 = 7430$$\n\n3. ",
+        "repetition": false,
+        "finish": "length"
+      }
+    ]
+  }
+}

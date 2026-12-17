@@ -1,0 +1,81 @@
+{
+  "schema": "extra-capability-task-evidence-v1",
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "task": {
+    "id": "SFT_BaseRSI_r16__sud6h_24",
+    "arm": "SFT_BaseRSI_r16",
+    "suite": "sud6h_24"
+  },
+  "attempt": "evidence/2026-12-14-extra-capabilities/tasks/SFT_BaseRSI_r16__sud6h_24/attempt_20261216T041006Z_054bcc98",
+  "checkpoint": {
+    "path": "training/evidence/2026-12-11/basersi_guard_r16_clean/adapter.npz",
+    "sha256": "a601f60eb325f9125becc2aca7b0c309c472260b22eb5edc1f17f194fffb9c04",
+    "rank": 16,
+    "alpha": 16.0,
+    "targets": "auto",
+    "metadata_path": "training/evidence/2026-12-11/basersi_guard_r16_clean/adapter.meta.json",
+    "metadata_sha256": "475aba4e99133ea1c5cd5616e5e37f545c7b88e9eee8b08030c8f651038a82ed",
+    "training_manifest_path": "training/evidence/2026-12-11/basersi_guard_r16_clean/manifest.json",
+    "training_manifest_sha256": "2f9b8b6a18e5b5b496ece7328c6d408dd8c68a4bce061d3649faac8321b1795a",
+    "training_inputs": [
+      {
+        "path": ".workbuddy/tmp/idrun/identity62_en.jsonl",
+        "sha256": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7"
+      },
+      {
+        "path": "training/evidence/2026-12-11/data/null32.jsonl",
+        "sha256": "7e54140355b565f036e75bd8e6c2ce4d6eee02a0d8618db630509a854cbae69a"
+      }
+    ],
+    "note": "Historical mixed-source I62 + null32 BaseRSI; not a single-dataset SFT control."
+  },
+  "input": {
+    "path": "training/evidence/2026-12-13-matrix-audit/eval_data/sud6h_24.jsonl",
+    "n": 24,
+    "max_new": 4096,
+    "kind": "sudoku",
+    "target": null,
+    "sha256": "02da512805e1cc90f8db17097d849d9168236526f3a08487de709f123c2ba66d"
+  },
+  "paired_output": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_BaseRSI_r16__sud6h_24/attempt_20261216T041006Z_054bcc98/paired.json",
+    "sha256": "8b67ab0e920841e927a20633adae1b309a495f7f79ac8af8dbea62c53445f78a"
+  },
+  "generation_journal": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_BaseRSI_r16__sud6h_24/attempt_20261216T041006Z_054bcc98/generations.jsonl",
+    "sha256": "352de99807af4ad9019646b742bcc3167f353cb6a5997117f4f4bab05c3c094a",
+    "questions": 48,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "verified_report": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_BaseRSI_r16__sud6h_24/attempt_20261216T041006Z_054bcc98/verified.json",
+    "sha256": "e20befba3d00c7a0f9c4bb84f54cbf05e8b47ac68f3bff41acf3d4ffdd96570c"
+  },
+  "complete_marker": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_BaseRSI_r16__sud6h_24/attempt_20261216T041006Z_054bcc98/complete.json",
+    "sha256": "bf413baceb454f1162ffd79444057e0354ec300fe051ca1f219b60080d0b201a"
+  },
+  "scores": {
+    "base": 0,
+    "after": 0,
+    "n": 24,
+    "gained": 0,
+    "lost": 0,
+    "gained_indices_0based": [],
+    "lost_indices_0based": [],
+    "base_solid": 0,
+    "after_solid": 0,
+    "base_truncated": 24,
+    "after_truncated": 24,
+    "base_repetition": 15,
+    "after_repetition": 20,
+    "base_stop": 0,
+    "after_stop": 0,
+    "base_wall_s": 3578.5,
+    "adapter_wall_s": 3537.3
+  },
+  "paired_question_count": 24,
+  "judged_generation_count": 48
+}

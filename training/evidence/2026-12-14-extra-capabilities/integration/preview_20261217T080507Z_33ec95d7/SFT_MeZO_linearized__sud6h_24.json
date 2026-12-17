@@ -1,0 +1,75 @@
+{
+  "schema": "extra-capability-task-evidence-v1",
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "task": {
+    "id": "SFT_MeZO_linearized__sud6h_24",
+    "arm": "SFT_MeZO_linearized",
+    "suite": "sud6h_24"
+  },
+  "attempt": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_linearized__sud6h_24/attempt_20261216T133040Z_e2fff758",
+  "checkpoint": {
+    "path": "training/evidence/2026-12-11/mezo_linearized_head32/adapter.npz",
+    "sha256": "ad3dae519ac4e2c86f7fdaa64480d2445eae32c3d8a963f2ea689c8bfc343e6a",
+    "rank": 4,
+    "alpha": 8.0,
+    "targets": "auto",
+    "metadata_path": "training/evidence/2026-12-11/mezo_linearized_head32/meta.json",
+    "metadata_sha256": "47bf8173035996e5f8b51b68dc21f2c0562f8a901d7ea37ae4b2020f48c004a4",
+    "training_data_path": ".workbuddy/tmp/idrun/identity62_en.jsonl",
+    "training_data_sha256": "9799131fc6b9b9792951c9b591babd76a731c06a33c79df7d96347a31139c7d7",
+    "steps": 3000,
+    "reused_prior_capability_evidence": [
+      "training/evidence/2026-12-13-matrix-audit/linearized_checkpoint_verified.json",
+      "training/evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json"
+    ]
+  },
+  "input": {
+    "path": "training/evidence/2026-12-13-matrix-audit/eval_data/sud6h_24.jsonl",
+    "n": 24,
+    "max_new": 4096,
+    "kind": "sudoku",
+    "target": null,
+    "sha256": "02da512805e1cc90f8db17097d849d9168236526f3a08487de709f123c2ba66d"
+  },
+  "paired_output": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_linearized__sud6h_24/attempt_20261216T133040Z_e2fff758/paired.json",
+    "sha256": "f31f4b4f4c02c44c1e619b1f46590885f319a8cccda46bf34b5078c28d1c0916"
+  },
+  "generation_journal": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_linearized__sud6h_24/attempt_20261216T133040Z_e2fff758/generations.jsonl",
+    "sha256": "1b6d4ba51b795b2919f83f38c8b80bbe4c2f07990f8ce23cfba02fc81fc7c8bb",
+    "questions": 48,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "verified_report": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_linearized__sud6h_24/attempt_20261216T133040Z_e2fff758/verified.json",
+    "sha256": "755331e87c0ebc55d2b0af441770860ebb327865ea088fd5e59299e533aa945e"
+  },
+  "complete_marker": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_linearized__sud6h_24/attempt_20261216T133040Z_e2fff758/complete.json",
+    "sha256": "5c840a683d9b4bd519a284ed2fedad51b748f62de30e6c1ba8836c8305e081d1"
+  },
+  "scores": {
+    "base": 0,
+    "after": 0,
+    "n": 24,
+    "gained": 0,
+    "lost": 0,
+    "gained_indices_0based": [],
+    "lost_indices_0based": [],
+    "base_solid": 0,
+    "after_solid": 0,
+    "base_truncated": 24,
+    "after_truncated": 24,
+    "base_repetition": 15,
+    "after_repetition": 18,
+    "base_stop": 0,
+    "after_stop": 0,
+    "base_wall_s": 3499.1,
+    "adapter_wall_s": 3527.0
+  },
+  "paired_question_count": 24,
+  "judged_generation_count": 48
+}

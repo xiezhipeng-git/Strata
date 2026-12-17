@@ -1,0 +1,187 @@
+{
+  "source_sha256": "7547dc02bf5f37e95d50e90ab984032112150215a983305f5555e9c54d070e5e",
+  "plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+  "runner_sha256": "eb61679ae71d2152b96b5976f15d22e47691bb5dd7e5043fb755acaacd02f92a",
+  "integrator_sha256": "df5eea9c222b2a2e9edb1c13b9db7672589feedb33310253b4c4e6fd06022d42",
+  "matrix_lock_sha256": "348f9a089498fb819b0aac7bdfa511381ed60447f04d0bf7bf48739691f1c61d",
+  "complete": false,
+  "pending": [
+    "SFT_backprop__sud6h_24",
+    "DPO_MeZO__id20",
+    "DPO_MeZO__math_l45_24",
+    "DPO_MeZO__sud6h_24",
+    "DPO_backprop__id20",
+    "DPO_backprop__math_l45_24",
+    "DPO_backprop__sud6h_24",
+    "GRPO_MeZO__id20",
+    "GRPO_MeZO__math_l45_24",
+    "GRPO_MeZO__sud6h_24",
+    "GRPO_backprop__id20",
+    "GRPO_backprop__math_l45_24",
+    "GRPO_backprop__sud6h_24",
+    "GSPO_MeZO__id20",
+    "GSPO_MeZO__math_l45_24",
+    "GSPO_MeZO__sud6h_24",
+    "GSPO_backprop__id20",
+    "GSPO_backprop__math_l45_24",
+    "GSPO_backprop__sud6h_24",
+    "LUSPO_MeZO__id20",
+    "LUSPO_MeZO__math_l45_24",
+    "LUSPO_MeZO__sud6h_24",
+    "LUSPO_backprop__id20",
+    "LUSPO_backprop__math_l45_24",
+    "LUSPO_backprop__sud6h_24",
+    "SFT_BaseRSI_I62_r64__quick_arith_hold32",
+    "SFT_BaseRSI_I62_r64__id20",
+    "SFT_BaseRSI_I62_r64__math_l45_24",
+    "SFT_BaseRSI_I62_r64__sud6h_24"
+  ],
+  "changes": [
+    {
+      "row_1based": 6,
+      "arm": "DPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 9,
+      "arm": "GRPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 12,
+      "arm": "GSPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 15,
+      "arm": "LUSPO_BaseRSI",
+      "action": "unsupported_semantic_correction_no_scores"
+    },
+    {
+      "row_1based": 1,
+      "arm": "SFT_MeZO",
+      "filled": [
+        "sud6h_24"
+      ]
+    }
+  ],
+  "untouched_out_of_scope_gaps": [
+    {
+      "row_1based": 3,
+      "algorithm": "SFT",
+      "method": "BaseRSI",
+      "lora_config": "r16 / α16; FP32 ridge; 2轮; down_proj",
+      "evidence": "evidence/2026-12-11/paired_basersi.json",
+      "missing_not_in_v4_scope": {
+        "quick_arith_hold32": "未测（该行训练I62身份集，未评算术留出）",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 17,
+      "algorithm": "SFT",
+      "method": "反传",
+      "lora_config": "r4 / α8; 全目标LoRA投影; step520诊断checkpoint; lr5e-5",
+      "evidence": "evidence/2026-12-12-practical/step520_verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 18,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step1000父run中途checkpoint",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 19,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; exact rowdir; dirs2; batch21; step2000父run中途checkpoint",
+      "evidence": "evidence/2026-12-13-i62-curve/verified.json",
+      "missing_not_in_v4_scope": {
+        "id20": "未测",
+        "math_l45_24": "未测",
+        "sud6h_24": "未测"
+      }
+    },
+    {
+      "row_1based": 20,
+      "algorithm": "SFT",
+      "method": "MeZO",
+      "lora_config": "r4 / α8; 24层全投影; linearized row perturbation; 3000步; lr0.01 const; dirs2; batch21",
+      "evidence": "evidence/2026-12-13-matrix-audit/linearized_hold32_verified.json",
+      "missing_not_in_v4_scope": {
+        "sud6h_24": "未测"
+      }
+    }
+  ],
+  "unsupported_base_rsi_not_applicable": [
+    {
+      "row_1based": 6,
+      "algorithm": "DPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 9,
+      "algorithm": "GRPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 12,
+      "algorithm": "GSPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    },
+    {
+      "row_1based": 15,
+      "algorithm": "LUSPO",
+      "method": "BaseRSI",
+      "reason": "Current BaseRSI regression implementation does not implement this DPO/RL training objective."
+    }
+  ],
+  "independent_raw_audits": {
+    "SFT_MeZO__sud6h_24": {
+      "independent_journal_validation": {
+        "journal_sha256": "17a8176b652fa04465c968c30b01857bebb8bc4300a98f22b20ef5c0d5c9df3c",
+        "independently_matched_prompts": 48,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_MeZO__sud6h_24/attempt_20261213T155744Z_87501e76",
+      "complete_sha256": "d431fccf7b184210e53fb4587c8c8b78107b56b5b56c15682f24eb34bd922621",
+      "verified_sha256": "e17f5158e509829f5349a92e52873265b5c9b19120b5428b55a3afa3ff71d5cb",
+      "original_plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d",
+      "output_sha256": "4484098d80561d4a9053b18fa5c71ce94380f58293b69d0aca3f7e4c2380fea0",
+      "journal_sha256": "17a8176b652fa04465c968c30b01857bebb8bc4300a98f22b20ef5c0d5c9df3c"
+    },
+    "SFT_BaseRSI_I62_r64__i62": {
+      "independent_journal_validation": {
+        "journal_sha256": "e74087351ac96865320cbe1eccf85338ee3066715dfdade4fa9d4aa1afc4acf4",
+        "independently_matched_prompts": 124,
+        "eos_stripped": true,
+        "finish_count_checked": true,
+        "set_snapshots_checked": true
+      },
+      "attempt": "training/evidence/2026-12-14-matrix-completion/tasks/SFT_BaseRSI_I62_r64__i62/attempt_20261213T131358Z_336e7cb6",
+      "complete_sha256": "468344001a80aa60c2b29fa8bb0e0082dc9ea1ec58e8fbd5c8ed0002fdde3fe3",
+      "verified_sha256": "0741d1e5ead3a71db2b8372d15b99bca6cc83019a00ac3c4ab084d8098a30d6e",
+      "original_plan_sha256": "adb6fac0625a83b38e140246109515d455fce30ebcea34ce6418689e3fbeb297",
+      "output_sha256": "043862d2fdb2f7bd546869dec306d15c00c7c5f907bd0c8bd09c283c8b55a708",
+      "journal_sha256": "e74087351ac96865320cbe1eccf85338ee3066715dfdade4fa9d4aa1afc4acf4"
+    }
+  },
+  "new_json": "training/evidence/2026-12-14-matrix-completion/preview_20261213T210559Z_44cd9769/new_training_results.json",
+  "scope": "Fill only frozen canonical missing scores; append independent r64 I62 BaseRSI; historical r16 and MMLU untouched."
+}

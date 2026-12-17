@@ -1,0 +1,8 @@
+{
+  "task": {
+    "id": "SFT_BaseRSI_I62_r64__sud6h_24",
+    "arm": "SFT_BaseRSI_I62_r64",
+    "suite": "sud6h_24"
+  },
+  "plan_sha256": "71807f9426fdccafafdd93d2b1ac2bfa068eb3b4e3f37fae1053e16c3f75c58d"
+}

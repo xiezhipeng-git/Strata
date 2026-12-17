@@ -1,0 +1,71 @@
+{
+  "schema": "extra-capability-task-evidence-v1",
+  "plan_sha256": "d1ab21d95848104c593e5ca58d07b4259359080fa2a04bd1bca592d919818c64",
+  "task": {
+    "id": "SFT_MeZO_step1000__math_l45_24",
+    "arm": "SFT_MeZO_step1000",
+    "suite": "math_l45_24"
+  },
+  "attempt": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__math_l45_24/attempt_20261216T083926Z_c67e1d80",
+  "checkpoint": {
+    "path": "training/evidence/2026-12-11/mezo_exact_head32/adapter.step1000.npz",
+    "sha256": "1027f296e658aa01e77c7c66bbb2771bdb9425511ba09f368a5b52e677f9110c",
+    "rank": 4,
+    "alpha": 8.0,
+    "targets": "auto",
+    "training_curve": "i62-curve"
+  },
+  "input": {
+    "path": "training/evidence/2026-12-13-matrix-audit/eval_data/math_l45_24.jsonl",
+    "n": 24,
+    "max_new": 1024,
+    "kind": "hit",
+    "target": null,
+    "sha256": "e1e84d19b9bd2186b8d93de21aeca25c7ecdeeca2fc0183995edeb0005262af5"
+  },
+  "paired_output": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__math_l45_24/attempt_20261216T083926Z_c67e1d80/paired.json",
+    "sha256": "56f22e47b38f8b45f46d250fe29e9059280525264ea5bcdfd0dcf93f26fe526a"
+  },
+  "generation_journal": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__math_l45_24/attempt_20261216T083926Z_c67e1d80/generations.jsonl",
+    "sha256": "ce643eeca9975ebf46ceb73cfbee4f39c150ceefb23cd53f790ad85971479d54",
+    "questions": 48,
+    "sets": 2,
+    "matching": "exact (arm,prompt_ids), not generation call ordinal",
+    "eos": "TorchEng removes the final EOS before journaling; finish is recorded separately"
+  },
+  "verified_report": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__math_l45_24/attempt_20261216T083926Z_c67e1d80/verified.json",
+    "sha256": "f008f0f526f2618b307df92c7549a558cf4ca9c7d63d820e998c8a16552fbec7"
+  },
+  "complete_marker": {
+    "path": "evidence/2026-12-14-extra-capabilities/tasks/SFT_MeZO_step1000__math_l45_24/attempt_20261216T083926Z_c67e1d80/complete.json",
+    "sha256": "3eb9ea9bc5a6e4289a0abe37fa931f820a9f655937e8999bef43d45411c52521"
+  },
+  "scores": {
+    "base": 1,
+    "after": 4,
+    "n": 24,
+    "gained": 3,
+    "lost": 0,
+    "gained_indices_0based": [
+      3,
+      8,
+      19
+    ],
+    "lost_indices_0based": [],
+    "base_solid": 1,
+    "after_solid": 4,
+    "base_truncated": 19,
+    "after_truncated": 20,
+    "base_repetition": 2,
+    "after_repetition": 3,
+    "base_stop": 5,
+    "after_stop": 4,
+    "base_wall_s": 849.0,
+    "adapter_wall_s": 800.6
+  },
+  "paired_question_count": 24,
+  "judged_generation_count": 48
+}
