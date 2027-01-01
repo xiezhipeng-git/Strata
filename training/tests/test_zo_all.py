@@ -96,6 +96,34 @@ def test_reuse_restores_bypassed_projections_on_rejection_and_exception():
     assert all(not m.enabled and not m.B.any() for m in mods.values())
 
 
+def test_checked_score_rejects_inactive_projection():
+    def build():
+        return z.zo_nf4.Projection(torch.zeros(2, 32, dtype=torch.uint8), torch.ones(2, 1),
+                                   1, 2, 'cache')
+    live, dead = build(), build()
+    for m in (live, dead):
+        m.weight_cache = torch.zeros(2, 64)
+        m.A.fill_(1.)
+        m.B.fill_(1.)
+        m.enabled = True
+    x = torch.ones(2, 64)
+    mask = torch.tensor([True, False])
+    mods = {'live': live, 'dead': dead}
+
+    def evaluate():
+        live(x)
+        dead(x)
+        return Score(1., 0.)
+
+    dead.A.zero_()
+    bad = z.checked_score(evaluate, mods, mask)
+    assert bad.loss == float('inf') and bad.drift == float('inf')
+    assert all(m.check is None and m.check_mask is None for m in mods.values())
+    dead.A.fill_(1.)
+    good = z.checked_score(evaluate, mods, mask)
+    assert good == Score(1., 0.) and all(m.check is None for m in mods.values())
+
+
 def test_reuse_validates_baseline_and_restores_last_accepted_point():
     live = torch.full((2,), 5.)
     opts = dict(directions=torch.ones(2, 2), radius=1., budget=.01)
@@ -135,6 +163,7 @@ def test_margin_only_matches_full_pilot_without_guard_or_loss(monkeypatch, guard
 def test_fast_search_is_opt_in():
     args = '--model m --artifact a --train t --protect p --out o'.split()
     assert not z.parse(args).fast_search and z.parse(args + ['--fast-search']).fast_search
+    assert not z.parse(args).search_check and z.parse(args + ['--search-check']).search_check
 
 
 def test_same_seed_random_control_preserves_norms():
@@ -197,6 +226,26 @@ def test_guard_kl_direction_and_unequal_chunk_weighting():
         torch.testing.assert_close(z.next_token_kl(torch.nn.Identity(), a, b, n), expected)
     with pytest.raises(ValueError, match='guard'):
         z.next_token_kl(torch.nn.Identity(), a, b[:2], 1)
+
+
+def test_guard_continuation_is_guard_only(monkeypatch):
+    class Tok:
+        eos_token_id = 15
+        def __len__(self):
+            return 16
+
+    monkeypatch.setattr(z, 'encode', lambda tok, row: z.Example([1, 2, 3], 2, 1))
+    rows = [dict(prompt='a', continuation=[4, 5]), dict(prompt='b')]
+    guards = z.guard_examples(Tok(), [], rows, 2)
+    assert guards[0].ids == [1, 2, 3, 4, 5] and guards[0].control and not guards[0].targets
+    assert guards[1].ids == [1, 2, 3] and not guards[1].control
+    task = z.Example([10, 11, 12, 13], 1, 0)
+    batch = z.Batch([task] + guards, 'cpu', guard_kl=True, guard_full=True)
+    assert batch.positions.tolist() == [1, 2]
+    assert batch.last.tolist() == [8, 9]  # prompt row 1, token positions 3 and 4
+    for bad in ([], [-1], [16], [15], ['4'], [4, True]):
+        with pytest.raises(ValueError, match='continuation'):
+            z.guard_examples(Tok(), [], [dict(prompt='a', continuation=bad)], 1)
 
 
 def test_guard_full_spans_prompt_and_is_opt_in():

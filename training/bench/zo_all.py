@@ -123,7 +123,19 @@ def guard_examples(tok, controls, independent, limit):
         return controls[:limit]
     if not independent or len(independent) > limit:
         raise ValueError('independent guard must have 1 to --guard-rows prompts')
-    return [encode(tok, dict(prompt=r['prompt'])) for r in independent]
+    out = []
+    for row in independent:
+        example = encode(tok, dict(prompt=row['prompt']))
+        continuation = row.get('continuation')
+        if continuation is not None:
+            if (not isinstance(continuation, list) or not continuation
+                    or any(type(t) is not int or not 0 <= t < len(tok) or t == tok.eos_token_id
+                           for t in continuation)):
+                raise ValueError('invalid guard continuation tokens')
+            # Base-trajectory continuation positions are guard-only: no loss labels.
+            example = Example(example.ids + continuation, example.start, example.content, control=True)
+        out.append(example)
+    return out
 
 
 class Batch:
@@ -435,6 +447,21 @@ def target_margin(scores, gold):
     return correct - scores.amax(1)
 
 
+def checked_score(evaluate, mods, mask):
+    """Reject a search candidate that leaves any projection inactive on task inputs."""
+    for mod in mods.values():
+        mod.check_mask = mask
+        mod.check = []
+    try:
+        value = evaluate()
+        changed = all(bool(torch.stack(mod.check).all()) for mod in mods.values())
+    finally:
+        for mod in mods.values():
+            mod.check = None
+            mod.check_mask = None
+    return value if changed else Score(math.inf, math.inf, 0)
+
+
 @torch.inference_mode()
 def pilot_margins(model, batch, counts, head_rows):
     # Keep the paired batch shape for BF16, but skip CE, guard logits and host scores.
@@ -589,8 +616,11 @@ def run(cfg):
     def apply(point):
         install(mods, basis, point, cfg.internal, bypass_zero=cfg.fast_search)
 
+    causal_mask = batch.task_change_masks(len(task))['causal'] if cfg.search_check else None
+
     def score():
-        return objective(model, batch, counts, ref, cfg.head_rows)[0]
+        evaluate = lambda: objective(model, batch, counts, ref, cfg.head_rows)[0]
+        return checked_score(evaluate, mods, causal_mask) if cfg.search_check else evaluate()
 
     point, zero, best, history = search(score, apply, directions=directions, radius=cfg.radius,
                                         budget=cfg.budget, penalty=cfg.penalty, stop=cfg.stop,
@@ -695,6 +725,8 @@ def parse(argv=None):
                     help='stream decodes one projection at a time; stream-triton uses a CUDA Triton decoder')
     ap.add_argument('--fast-search', action='store_true',
                     help='reuse the frozen baseline and compute only margins during pilots')
+    ap.add_argument('--search-check', action='store_true',
+                    help='reject search endpoints that leave a projection unchanged on causal training inputs')
     ap.add_argument('--mix-first', action='store_true',
                     help='contrast the first answer token with equal parts group mean and base rival; '
                          '--competitor still applies to later tokens')
