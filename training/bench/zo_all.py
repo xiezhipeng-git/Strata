@@ -199,7 +199,7 @@ class Batch:
         """
         if self.kv == 'int8':
             from quant_kv_cache import QuantKVCache
-            cache = QuantKVCache(8, 8, config=model.config)
+            cache = QuantKVCache(8, 8, config=model.config, batch_int8=True)
         else:
             from transformers.cache_utils import DynamicCache
             cache = DynamicCache(config=model.config)
@@ -214,6 +214,11 @@ class Batch:
         try:
             for s in range(0, width, self.kv_chunk):
                 e = min(width, s + self.kv_chunk)
+                # The default allocator keeps a ever larger freed segment per chunk (prefix-sized attention
+                # scores); on Windows that reaches the whole card near 40K tokens and spills into shared system
+                # memory. Releasing the unused cache every few chunks keeps the reservation at the working set.
+                if s and not (s // self.kv_chunk) % PREFILL_RELEASE_EVERY:
+                    torch.cuda.empty_cache()
                 index = (rows + torch.arange(s, e, device=self.ids.device)[None, :]).flatten()
                 for m in checked:
                     if whole[m] is not None:
@@ -228,6 +233,9 @@ class Batch:
                 if len(m.check) - before[m] > 1:
                     m.check[before[m]:] = [torch.stack(m.check[before[m]:]).any(0)]
         return torch.cat(out, 1)
+
+
+PREFILL_RELEASE_EVERY = 8
 
 
 def prefill_mask(padding_mask, s, e, dtype):

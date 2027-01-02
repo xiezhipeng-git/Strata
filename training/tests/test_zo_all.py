@@ -840,3 +840,28 @@ def test_projection_check_is_active_on_nonzero_adapter_output_below_bf16_resolut
     m.A.zero_()  # a projection the fit zeroed out is still reported inactive
     m(x)
     assert not m.check[-1]
+
+
+def test_chunked_prefill_releases_unused_cache_every_few_chunks(monkeypatch):
+    calls = []
+    monkeypatch.setattr(torch.cuda, 'empty_cache', lambda: calls.append(1))
+    monkeypatch.setattr(z, 'PREFILL_RELEASE_EVERY', 1)
+    import transformers.cache_utils as cache_utils
+    monkeypatch.setattr(cache_utils, 'DynamicCache', lambda config=None: SimpleNamespace())
+
+    class Body(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.embed_tokens = torch.nn.Module()
+            self.embed_tokens.weight = torch.zeros(1)
+
+        def forward(self, input_ids, **kwargs):
+            return SimpleNamespace(last_hidden_state=torch.zeros(*input_ids.shape, 2))
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.model, self.config = Body(), SimpleNamespace()
+
+    batch = z.Batch([z.Example([1, 2, 3, 4, 5, 6, 7], 1, 0)], 'cpu', kv='bf16', kv_chunk=2)
+    assert batch.body(Model(), Counter(), 'x').shape == (7, 2) and calls == [1, 1, 1]  # never before the first chunk
