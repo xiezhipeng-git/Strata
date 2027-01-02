@@ -122,9 +122,12 @@ class Projection(nn.Module):
                                                (self.out_features, self.in_features))
             y = F.linear(flat, self.weight_cache)
         if self.enabled:
-            z = y + F.linear(F.linear(flat, self.A), self.B) * self.scale
+            delta = F.linear(F.linear(flat, self.A), self.B) * self.scale
+            z = y + delta
             if self.check is not None:
-                changed = (z != y).any(1)
+                # Active wherever the adapter output is nonzero. Whether y + delta rounds to a different
+                # BF16 value is a lottery once delta is far below y's resolution.
+                changed = (delta != 0).any(1)
                 finite = torch.isfinite(z).all(1) & torch.isfinite(y).all(1)
                 if self.check_mask is None:
                     self.check.append(changed.any() & finite.all())

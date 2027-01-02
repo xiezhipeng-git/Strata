@@ -824,3 +824,19 @@ def test_chunked_prefill_slices_and_merges_projection_checks(monkeypatch):
     # One merged record per call: token 5 is a causal input in the last chunk only, so chunk-wise
     # all-of records would wrongly report the projection as inactive.
     assert len(proj.check) == 1 and proj.check[0].tolist() == [True, False, True, False]
+
+
+def test_projection_check_is_active_on_nonzero_adapter_output_below_bf16_resolution():
+    bf = torch.bfloat16
+    m = z.zo_nf4.Projection(torch.zeros(2, 32, dtype=torch.uint8), torch.ones(2, 1, dtype=bf), 1, 2, 'cache')
+    m.weight_cache = torch.zeros(2, 64, dtype=bf)
+    m.weight_cache[0, 1] = 6.  # one ULP at 6 is 1/32 in BF16
+    m.A.zero_(); m.A[0, 1] = 1.; m.B = torch.full((2, 1), 1e-5, dtype=bf)
+    m.enabled, m.check, m.check_mask = True, [], torch.tensor([True, False, False])
+    x = torch.zeros(3, 64, dtype=bf)
+    x[:, 1] = 1.  # every row carries a nonzero, sub-ULP adapter output
+    out = m(x)
+    assert out[0, 0] == 6. and out[0, 1] != 0 and bool(m.check[-1])
+    m.A.zero_()  # a projection the fit zeroed out is still reported inactive
+    m(x)
+    assert not m.check[-1]
