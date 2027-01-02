@@ -759,3 +759,68 @@ def test_weighted_output_sketch_matches_batched_svd_on_nonorthogonal_keys():
             u, s, vh = torch.linalg.svd(f.b * weights, full_matrices=False)
             expected = (u[:, :3] * s[:3]) @ vh[:3] @ f.a
             torch.testing.assert_close(basis[k] @ mods[k].A, expected, atol=2e-5, rtol=2e-5)
+
+
+def test_prefill_mask_is_causal_over_prefix_and_keeps_padded_queries_finite():
+    pad = torch.tensor([[1, 1, 1, 0], [1, 1, 1, 1]])
+    mask = z.prefill_mask(pad, 2, 4, torch.float32)
+    assert mask.shape == (2, 1, 2, 4) and mask.dtype == torch.float32
+    block = torch.finfo(torch.float32).min
+    # A real query sees the real keys 0..s+i; the padded query still sees keys 0..2, so its row is finite.
+    assert mask[0, 0].tolist() == [[0., 0., 0., block], [0., 0., 0., block]]
+    assert mask[1, 0].tolist() == [[0., 0., 0., block], [0., 0., 0., 0.]]
+    first = z.prefill_mask(pad, 0, 2, torch.bfloat16)
+    assert first.dtype == torch.bfloat16
+    assert (first == 0).tolist() == [[[[True, False], [True, True]]]] * 2
+    assert (z.prefill_mask(pad, 0, 4, torch.float32) > block).any(-1).all()
+    assert (z.prefill_mask(torch.tensor([[0, 0, 1]]), 1, 3, torch.float32) > block).any(-1).all()
+    left = z.prefill_mask(torch.tensor([[0, 0, 1]]), 1, 3, torch.float32)
+    assert left[0, 0].tolist() == [[0., block, block], [block, block, 0.]]
+    task = z.Example([1, 2, 3], 1, 0)
+    for bad in dict(kv='int4'), dict(kv_chunk=0), dict(kv_chunk=True), dict(kv_chunk=2.5):
+        with pytest.raises(ValueError):
+            z.Batch([task], 'cpu', **bad)
+    # Opt-in: the default batch keeps the one-full-forward path.
+    assert z.Batch([task], 'cpu').kv is None
+    assert z.Batch([task], 'cpu', kv='int8', kv_chunk=8).kv_chunk == 8
+
+
+def test_chunked_prefill_slices_and_merges_projection_checks(monkeypatch):
+    import transformers.cache_utils as cache_utils
+    monkeypatch.setattr(cache_utils, 'DynamicCache', lambda config=None: SimpleNamespace())
+    seen = []
+
+    class Body(torch.nn.Module):
+        def __init__(self, proj):
+            super().__init__()
+            self.proj, self.embed_tokens = proj, torch.nn.Module()
+            self.embed_tokens.weight = torch.zeros(1)
+
+        def forward(self, input_ids, attention_mask, past_key_values, use_cache, cache_position):
+            seen.append((cache_position.clone(), attention_mask.clone()))
+            x = torch.nn.functional.one_hot(input_ids, 64).float()
+            return SimpleNamespace(last_hidden_state=self.proj(x.flatten(0, 1)).view(*input_ids.shape, 2))
+
+    class Model(torch.nn.Module):
+        def __init__(self, body):
+            super().__init__()
+            self.model, self.config = body, SimpleNamespace()
+
+    proj = z.zo_nf4.Projection(torch.zeros(2, 32, dtype=torch.uint8), torch.ones(2, 1), 1, 2, 'cache')
+    proj.weight_cache = torch.zeros(2, 64)
+    proj.A.zero_(); proj.A[0, 5] = 1.; proj.B = torch.ones(2, 1)
+    proj.enabled = True
+    batch = z.Batch([z.Example([1, 2, 3, 4, 5, 6], 1, 0), z.Example([1, 2, 3, 4], 1, 0)], 'cpu', kv='bf16', kv_chunk=2)
+    masks = batch.task_change_masks(2)
+    whole = torch.stack([masks[k] for k in ('causal', 'prompt', 'prediction', 'first')])
+    proj.check, proj.check_mask = [], whole
+    hidden = batch.body(Model(Body(proj)), Counter(), 'x')
+    assert hidden.shape == (12, 2) and proj.check_mask is whole
+    # Three chunks, each with its own positions, its own slice of the batch and its own mask.
+    assert [(int(p[0]), m.shape[-1]) for p, m in seen] == [(0, 2), (2, 4), (4, 6)]
+    for pos, mask in seen:
+        s, e = int(pos[0]), mask.shape[-1]
+        assert torch.equal(pos, torch.arange(s, e)) and torch.equal(mask, z.prefill_mask(batch.mask, s, e, torch.float32))
+    # One merged record per call: token 5 is a causal input in the last chunk only, so chunk-wise
+    # all-of records would wrongly report the projection as inactive.
+    assert len(proj.check) == 1 and proj.check[0].tolist() == [True, False, True, False]

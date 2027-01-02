@@ -139,10 +139,15 @@ def guard_examples(tok, controls, independent, limit):
 
 
 class Batch:
-    def __init__(self, examples, device, *, guard_kl=False, guard_full=False):
+    def __init__(self, examples, device, *, guard_kl=False, guard_full=False, kv=None, kv_chunk=64):
         if guard_full and not guard_kl:
             raise ValueError('full guard positions require guard KL')
         self.guard_kl = guard_kl
+        if kv not in (None, 'bf16', 'int8'):
+            raise ValueError('kv must be None (one full forward), bf16 or int8')
+        if not isinstance(kv_chunk, int) or isinstance(kv_chunk, bool) or kv_chunk <= 0:
+            raise ValueError('kv_chunk must be a positive number of tokens')
+        self.kv, self.kv_chunk = kv, kv_chunk
         width = max(len(x.ids) for x in examples)
         self.ids = torch.tensor([x.ids + [0] * (width - len(x.ids)) for x in examples], device=device)
         self.tokens = sum(len(x.ids) for x in examples)
@@ -180,8 +185,62 @@ class Batch:
         counts[phase + '_calls'] += 1
         counts[phase + '_tokens'] += self.tokens
         counts[phase + '_padded_tokens'] += self.ids.numel()
-        hidden = model.model(input_ids=self.ids, attention_mask=self.mask, use_cache=False).last_hidden_state
+        if self.kv is None:
+            hidden = model.model(input_ids=self.ids, attention_mask=self.mask, use_cache=False).last_hidden_state
+        else:
+            hidden = self.prefill(model)
         return hidden.flatten(0, 1)
+
+    def prefill(self, model):
+        """Chunked prefill: every chunk's full-attention layers read the stored K/V of the earlier chunks.
+
+        kv='bf16' keeps a BF16 cache, which isolates the effect of chunking from that of quantization;
+        kv='int8' stores 8-bit K/V through quant_kv_cache, the 125B target condition.
+        """
+        if self.kv == 'int8':
+            from quant_kv_cache import QuantKVCache
+            cache = QuantKVCache(8, 8, config=model.config)
+        else:
+            from transformers.cache_utils import DynamicCache
+            cache = DynamicCache(config=model.config)
+        width = self.ids.shape[1]
+        dtype = model.model.embed_tokens.weight.dtype
+        # A projection check mask is laid out for the whole batch; every chunk sees its own slice of it.
+        checked = [m for m in model.modules() if isinstance(m, zo_nf4.Projection) and m.check is not None]
+        whole = {m: m.check_mask for m in checked}
+        before = {m: len(m.check) for m in checked}
+        rows = torch.arange(self.ids.shape[0], device=self.ids.device)[:, None] * width
+        out = []
+        try:
+            for s in range(0, width, self.kv_chunk):
+                e = min(width, s + self.kv_chunk)
+                index = (rows + torch.arange(s, e, device=self.ids.device)[None, :]).flatten()
+                for m in checked:
+                    if whole[m] is not None:
+                        m.check_mask = whole[m][:, index] if whole[m].ndim == 2 else whole[m][index]
+                out.append(model.model(input_ids=self.ids[:, s:e], attention_mask=prefill_mask(self.mask, s, e, dtype),
+                                       past_key_values=cache, use_cache=True,
+                                       cache_position=torch.arange(s, e, device=self.ids.device)).last_hidden_state)
+        finally:
+            for m in checked:
+                m.check_mask = whole[m]
+                # One record per call, as for the full forward: changed in any chunk counts as changed.
+                if len(m.check) - before[m] > 1:
+                    m.check[before[m]:] = [torch.stack(m.check[before[m]:]).any(0)]
+        return torch.cat(out, 1)
+
+
+def prefill_mask(padding_mask, s, e, dtype):
+    """Additive 4D mask for the prefill chunk [s, e): query s+i attends the real keys 0..s+i.
+
+    A query with no real key before it (left padding) keeps key 0 so its softmax stays finite and no NaN reaches
+    the linear-attention state. Batch right-pads, so this never applies to its own rows.
+    """
+    real = padding_mask.bool()
+    where = torch.arange(e, device=real.device)
+    allowed = (where[s:e, None] >= where[None, :]) & real[:, None, :e]
+    allowed |= ~allowed.any(-1, keepdim=True) & (where[None, None, :] == 0)
+    return torch.where(allowed, 0., torch.finfo(dtype).min).to(dtype)[:, None]
 
 
 def layout(groups, demos, protect, width, device, control_tail=0, control_spread=0):
@@ -584,7 +643,9 @@ def run(cfg):
     loaded = timestamp()
     if cfg.control_tokens:
         extend_controls(model, controls, cfg.control_tokens, tok.eos_token_id, counts)
-    batch = Batch(task + guards, device, guard_kl=independent is not None, guard_full=cfg.guard_full)
+    kv = None if cfg.kv == 'full' else cfg.kv
+    batch = Batch(task + guards, device, guard_kl=independent is not None, guard_full=cfg.guard_full,
+                  kv=kv, kv_chunk=cfg.kv_chunk)
     controlled = timestamp()
     before = [] if cfg.margin else None
     if cfg.fast_search and (model.training or any(m.enabled for m in mods.values())):
@@ -639,7 +700,7 @@ def run(cfg):
                   guard_positions=len(batch.last) if batch.guard_kl else 0,
                   drift_metric=('next_token_kl_all_positions' if cfg.guard_full else 'next_token_kl')
                   if batch.guard_kl else 'relative_hidden_mse',
-                  projection_count=len(mods), layers=len(model.model.layers),
+                  projection_count=len(mods), layers=len(model.model.layers), kv=cfg.kv, kv_chunk=cfg.kv_chunk,
                   cache_bytes=sum(v.weight_cache.nbytes for v in mods.values() if v.weight_cache is not None),
                   peak_allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
                   peak_reserved_mib=torch.cuda.max_memory_reserved() / 2**20,
@@ -686,8 +747,8 @@ def run(cfg):
             raise ValueError('reloaded score differs')
     report['seconds']['verify_save_reload'] = timestamp() - trained
     blocks = list(chunks([x for group in by_answer.values() for x in group], cfg.probe_rows))
-    checks = [objective(model, Batch(block, device), counts, None, cfg.head_rows, 'train_eval')[0]
-              for block in blocks]
+    checks = [objective(model, Batch(block, device, kv=kv, kv_chunk=cfg.kv_chunk), counts, None,
+                        cfg.head_rows, 'train_eval')[0] for block in blocks]
     masses = [sum(len(x.targets) for x in block) for block in blocks]
     report['train_nll'] = sum(c.loss * n for c, n in zip(checks, masses)) / sum(masses)
     report['train_errors'] = sum(c.errors for c in checks)
@@ -723,6 +784,10 @@ def parse(argv=None):
                     help='with --guard-kl, measure all non-template prompt positions instead of only the final token')
     ap.add_argument('--backend', choices=('cache', 'fused', 'stream', 'stream-triton'), default='fused',
                     help='stream decodes one projection at a time; stream-triton uses a CUDA Triton decoder')
+    ap.add_argument('--kv', choices=('full', 'bf16', 'int8'), default='full',
+                    help='full: one forward with BF16 K/V; bf16: chunked prefill with a BF16 cache; '
+                         'int8: chunked prefill storing 8-bit K/V (the 125B target condition)')
+    ap.add_argument('--kv-chunk', type=int, default=64, metavar='TOKENS', help='prefill chunk size for --kv')
     ap.add_argument('--fast-search', action='store_true',
                     help='reuse the frozen baseline and compute only margins during pilots')
     ap.add_argument('--search-check', action='store_true',
