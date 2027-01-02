@@ -845,7 +845,7 @@ def test_projection_check_is_active_on_nonzero_adapter_output_below_bf16_resolut
 def test_chunked_prefill_releases_unused_cache_every_few_chunks(monkeypatch):
     calls = []
     monkeypatch.setattr(torch.cuda, 'empty_cache', lambda: calls.append(1))
-    monkeypatch.setattr(z, 'PREFILL_RELEASE_EVERY', 1)
+    assert z.PREFILL_RELEASE_EVERY == 1  # the default: release after every chunk but the first
     import transformers.cache_utils as cache_utils
     monkeypatch.setattr(cache_utils, 'DynamicCache', lambda config=None: SimpleNamespace())
 

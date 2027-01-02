@@ -216,7 +216,8 @@ class Batch:
                 e = min(width, s + self.kv_chunk)
                 # The default allocator keeps a ever larger freed segment per chunk (prefix-sized attention
                 # scores); on Windows that reaches the whole card near 40K tokens and spills into shared system
-                # memory. Releasing the unused cache every few chunks keeps the reservation at the working set.
+                # memory. Releasing the unused cache after every chunk keeps the reservation at one chunk's
+                # working set (8 chunks still reserved 38 GB at 128K and spilled again at 256K).
                 if s and not (s // self.kv_chunk) % PREFILL_RELEASE_EVERY:
                     torch.cuda.empty_cache()
                 index = (rows + torch.arange(s, e, device=self.ids.device)[None, :]).flatten()
@@ -235,7 +236,7 @@ class Batch:
         return torch.cat(out, 1)
 
 
-PREFILL_RELEASE_EVERY = 8
+PREFILL_RELEASE_EVERY = 1
 
 
 def prefill_mask(padding_mask, s, e, dtype):
